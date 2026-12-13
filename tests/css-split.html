@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CSS 分片完整性（plan 009）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">CSS 分片完整性</h1>
+<div id="log">运行中…</div>
+
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const manifest = await (await fetch("../manifest.json")).json();
+  const popupSource = await (await fetch("../popup.js")).text();
+
+  // ---- 1. 每个 content_scripts 条目的 css 数组必须完全一致 ----
+  // 五个站点各有一条 content_scripts；漏改任何一条，该站点的面板样式就会缺一块。
+  const cssLists = manifest.content_scripts.map((c) => c.css);
+  const sites = manifest.content_scripts.map((c) => c.matches[0]);
+  say(`content_scripts 条目：${sites.length} 个`);
+  const first = JSON.stringify(cssLists[0]);
+  const mismatched = sites.filter((_, i) => JSON.stringify(cssLists[i]) !== first);
+  check("五个站点的 css 数组完全一致", mismatched, []);
+
+  // ---- 2. popup.js 的 insertCSS 必须与 manifest 同表同序 ----
+  // 通用网页走的是 chrome.scripting.insertCSS 这条独立路径，不受 manifest 影响。
+  // 这正是 plan 009 提醒「最容易漏改」的地方——改一边漏一边，普通网页样式会不全。
+  const injected = popupSource.match(/insertCSS\(\{[\s\S]*?files:\s*\[([\s\S]*?)\]/);
+  check("popup.js 里能找到 insertCSS 的文件表", Boolean(injected), true);
+  const injectedFiles = (injected?.[1] || "")
+    .split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+  say(`manifest: ${cssLists[0].join(" → ")}`);
+  say(`popup.js : ${injectedFiles.join(" → ")}`);
+  // 顺序即层叠顺序，所以比的是数组而不是集合。
+  check("insertCSS 与 manifest 同表同序", injectedFiles, cssLists[0]);
+
+  // ---- 2b. background.js 的 INJECT_CSS_FILES 也是同一张表（plan 019）----
+  // 划词引用卡片走右键菜单按需注入，是**第三条**独立的注入路径。
+  // 019 加它的时候就意识到这会变成新的漏改点，所以一并钉在这里。
+  const bgSource = await (await fetch("../background.js")).text();
+  const bgInjected = bgSource.match(/const INJECT_CSS_FILES = Object\.freeze\(\[([\s\S]*?)\]\)/);
+  check("background.js 里能找到 INJECT_CSS_FILES", Boolean(bgInjected), true);
+  const bgFiles = (bgInjected?.[1] || "")
+    .split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+  say(`background: ${bgFiles.join(" → ")}`);
+  check("INJECT_CSS_FILES 与 manifest 同表同序", bgFiles, cssLists[0]);
+
+  // ---- 3. 列表里的文件都真实存在，且都不为空 ----
+  const texts = {};
+  const missing = [];
+  for (const f of cssLists[0]) {
+    const res = await fetch(`../${f}`);
+    if (!res.ok) { missing.push(f); continue; }
+    texts[f] = await res.text();
+  }
+  check("列出的 CSS 文件都存在", missing, []);
+  check("没有空分片", Object.entries(texts).filter(([, t]) => t.trim().length < 40).map(([f]) => f), []);
+
+  // ---- 4. 每个分片自身括号闭合 ----
+  // 切割点若落在规则中间，单个文件的括号就会失衡——这是拆分最容易出的错。
+  const unbalanced = [];
+  for (const [file, text] of Object.entries(texts)) {
+    let depth = 0, min = 0;
+    for (const ch of text) {
+      if (ch === "{") depth += 1;
+      else if (ch === "}") { depth -= 1; if (depth < min) min = depth; }
+    }
+    if (depth !== 0 || min < 0) unbalanced.push(`${file}: depth=${depth} min=${min}`);
+  }
+  check("每个分片的花括号都闭合", unbalanced, []);
+
+  // ---- 5. token 分片必须排第一 ----
+  // 其余分片都引用 --eagle-*；CSS 变量虽然不受声明顺序影响，但 content.css
+  // 里还有跨组件的通用规则，排后面会被组件规则反超。
+  const contentIndex = cssLists[0].indexOf("content.css");
+  const sliceIndexes = cssLists[0]
+    .map((f, i) => [f, i]).filter(([f]) => f.startsWith("content-")).map(([, i]) => i);
+  check("content.css 排在所有分片之前", sliceIndexes.every((i) => i > contentIndex), true);
+  check("token 块留在 content.css 里", /--eagle-accent:/.test(texts["content.css"] || ""), true);
+
+  // ---- 6. 引用到的 @keyframes 都还在（没有被拆丢）----
+  // 关键帧名是全局的，但如果某个分片没被加载、或整段被漏掉，动画会静默失效。
+  const all = Object.values(texts).join("\n");
+  const defined = new Set([...all.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]));
+  const used = new Set();
+  for (const m of all.matchAll(/animation(?:-name)?:\s*([^;]+);/g)) {
+    for (const token of m[1].split(/[\s,]+/)) {
+      if (/^[a-zA-Z][\w-]*$/.test(token) && !/^(none|infinite|both|forwards|backwards|normal|reverse|alternate|linear|ease|ease-in|ease-out|ease-in-out|running|paused|var|steps)$/.test(token)) {
+        used.add(token);
+      }
+    }
+  }
+  const orphans = [...used].filter((n) => !defined.has(n) && !n.startsWith("var("));
+  say(`关键帧：定义 ${defined.size} 个，引用 ${used.size} 个`);
+  check("引用到的关键帧都有定义", orphans, []);
+
+  // ---- 7. 用到的 --eagle-* 变量都在 content.css 里定义 ----
+  const declared = new Set([...(texts["content.css"] || "").matchAll(/(--eagle-[\w-]+):/g)].map((m) => m[1]));
+  const referenced = new Set([...all.matchAll(/var\((--eagle-[\w-]+)/g)].map((m) => m[1]));
+  const undeclared = [...referenced].filter((n) => !declared.has(n));
+  say(`--eagle-* 变量：定义 ${declared.size} 个，引用 ${referenced.size} 个`);
+  check("引用到的 token 都有定义", undeclared, []);
+
+  say("");
+  say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+  window.__done = true; window.__failures = failures;
+</script>
+</body>
+</html>

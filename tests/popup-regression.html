@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>popup 既有功能回归（plan 021 第 1 步）</title>
+<link rel="stylesheet" href="../icons.css">
+<link rel="stylesheet" href="../popup.css">
+<link rel="stylesheet" href="../picker.css">
+<style>
+  body { margin: 0; padding: 20px; background: #dfe4ec; font: 14px/1.5 system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; }
+  .shell { width: 380px; border: 1px solid #b9c0cc; border-radius: 12px; background: #fff; overflow: auto; max-height: 760px; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 14px; border-radius: 8px; flex: 1; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="margin:0 0 12px;font-size:16px">popup 既有功能回归（popup.js 改为 ES module 后）</h1>
+<div class="row">
+  <div><div class="shell" id="shell"></div></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  // ---- chrome / 扩展环境桩（在 module 之前同步建立） ----
+  const localStore = {};
+  let queueResponse = { ok: true, queue: [] };
+  const sentMessages = [];
+  globalThis.chrome = {
+    runtime: {
+      sendMessage: async (message) => {
+        sentMessages.push(message);
+        if (message.type === "GET_QUEUE") return queueResponse;
+        if (message.type === "CHECK_EAGLE") return { ok: true, version: "4.0" };
+        if (message.type === "GET_PAGE_SAVE_OPTIONS") {
+          return { ok: true, options: [{ id: "images", label: "拼接为长图", description: "把 4 张图纵向拼成一张。" }], imageUrls: [] };
+        }
+        return { ok: true };
+      },
+      onMessage: { addListener() {} },
+      openOptionsPage() {},
+      getURL: (p) => "../" + p,
+      lastError: null
+    },
+    tabs: {
+      query: async () => ([{ id: 1, url: "https://x.com/someone/status/123", incognito: false }]),
+      // popup 的 sendToContent 走 tabs.sendMessage（发给内容脚本），
+      // 必须在这里返回保存选项，否则主按钮会停在禁用态。
+      sendMessage: async (tabId, message) => {
+        if (message?.type === "GET_PAGE_SAVE_OPTIONS") {
+          return {
+            ok: true,
+            title: "保存方式",
+            options: [
+              { id: "images", label: "拼接为长图", description: "把这条推文的 4 张图纵向拼成一张长图。" },
+              { id: "separate", label: "分别保存 4 张", description: "每张图单独入库。" }
+            ],
+            images: []
+          };
+        }
+        return { ok: true };
+      },
+      create: async () => ({ id: 2 })
+    },
+    storage: {
+      local: {
+        get: async (key) => ({ [key]: localStore[key] }),
+        set: async (obj) => { Object.assign(localStore, obj); }
+      }
+    },
+    scripting: { insertCSS: async () => {}, executeScript: async () => {} },
+    downloads: { showDefaultFolder() {} }
+  };
+  const prefs = {
+    saveDestination: "eagle", motionMode: "full", stitchPreset: "compact",
+    xTextMode: "translated", confirmBeforeSave: false, themeMode: "light",
+    showThumbnails: true, clipHistoryEnabled: true, clipHistoryLimit: 500,
+    clipHistoryMaxMegabytes: 1024, clipHistoryRetentionDays: 0
+  };
+  globalThis.EagleSettings = {
+    DEFAULTS: prefs,
+    ready: Promise.resolve(prefs),
+    get: () => ({ ...prefs }),
+    update: async (patch) => { Object.assign(prefs, patch); return { ...prefs }; },
+    subscribe() { return () => {}; }
+  };
+</script>
+<script src="../shared.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  async function run() {
+    // 注入真实的 popup.html 结构（剥掉 script 标签，避免重复执行），
+    // 再动态 import popup.js —— 与真实 popup 的 module 语义一致。
+    const html = await (await fetch("../popup.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    parsed.querySelectorAll("script").forEach((s) => s.remove());
+    document.querySelector("#shell").innerHTML = parsed.body.innerHTML;
+
+    await import("../history-db.js");
+    await import("../popup.js");
+    await new Promise((r) => setTimeout(r, 300));
+
+    // --- 结构完整性 ---
+    check("三个页签按钮存在（保存/队列/记录）", document.querySelectorAll(".tab-button").length, 3);
+    check("三个面板存在", document.querySelectorAll(".tab-panel").length, 3);
+
+    // --- 页签栏几何：三个页签必须在同一行，指示器宽度等于一格 ---
+    const tabButtons = [...document.querySelectorAll(".tab-button")];
+    const tops = tabButtons.map((b) => Math.round(b.getBoundingClientRect().top));
+    check("三个页签在同一行（未换行）", new Set(tops).size, 1);
+    const tabsRect = document.querySelector(".tabs").getBoundingClientRect();
+    const indicatorRect = document.querySelector(".tab-indicator").getBoundingClientRect();
+    const slotWidth = (tabsRect.width - 6) / 3;
+    check("指示器宽度约等于一个页签栏位", Math.abs(indicatorRect.width - slotWidth) < 2, true);
+    check("指示器初始对齐第一个页签", Math.abs(indicatorRect.left - (tabsRect.left + 3)) < 2, true);
+
+    // --- 页面识别（保存页签核心功能） ---
+    const pageTitle = document.querySelector("#pageTitle").textContent;
+    check("X 详情页被识别", pageTitle.includes("X") || pageTitle.includes("推文"), true);
+    check("主保存按钮已启用", document.querySelector("#saveButton").disabled, false);
+
+    // --- 页签切换 ---
+    const queueTab = [...document.querySelectorAll(".tab-button")].find((b) => b.dataset.tab === "queue");
+    queueTab.click();
+    await new Promise((r) => setTimeout(r, 60));
+    check("切到队列页签后队列面板可见", document.querySelector("#queuePanel").hidden, false);
+    check("切到队列页签后保存面板隐藏", document.querySelector("#savePanel").hidden, true);
+    check("队列页签 aria-selected 正确", queueTab.getAttribute("aria-selected"), "true");
+
+    const saveTab = [...document.querySelectorAll(".tab-button")].find((b) => b.dataset.tab === "save");
+    saveTab.click();
+    await new Promise((r) => setTimeout(r, 60));
+    check("切回保存页签", document.querySelector("#savePanel").hidden, false);
+
+    // --- 快捷偏好 details 展开状态持久化 ---
+    const details = document.querySelector("#quickPreferences");
+    check("快捷偏好默认收起", details.open, false);
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+    await new Promise((r) => setTimeout(r, 60));
+    check("展开状态写入 storage.local", localStore.popupQuickPrefsOpen, true);
+
+    // --- 空队列状态 ---
+    check("空队列有空状态文案", document.querySelector(".queue-empty") !== null, true);
+
+    // --- 记录页签（021 新增） ---
+    const historyTab = [...document.querySelectorAll(".tab-button")].find((b) => b.dataset.tab === "history");
+    check("记录页签存在", historyTab !== undefined, true);
+    historyTab.click();
+    await new Promise((r) => setTimeout(r, 400));
+    check("记录面板可见", document.querySelector("#historyPanel").hidden, false);
+    check("历史为空时有空状态文案", document.querySelector("#historyList").textContent.trim().length > 0, true);
+    // 指示器靠 transform 过渡定位。测试环境若不合成帧，transition 会永远停在
+    // 起始值，读到的是动画中间态而非最终布局——先禁用过渡再测量。
+    const indicator = document.querySelector(".tab-indicator");
+    indicator.style.transition = "none";
+    void indicator.offsetWidth;
+    const indicatorAtHistory = indicator.getBoundingClientRect();
+    check("指示器移到第三格", Math.abs(indicatorAtHistory.left - (tabsRect.left + 3 + slotWidth * 2)) < 3, true);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

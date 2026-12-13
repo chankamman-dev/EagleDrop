@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>保存任务自动重试（1.47.0）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">保存任务自动重试</h1>
+<p>走真实的 <code>ENQUEUE_SAVE</code> → 队列 → <code>fetchImageBlob</code> → 浏览器下载链路。
+取图用本地 fixture，<code>fetch</code> 外面套一层按次数注入故障。</p>
+<div id="log">运行中…</div>
+<script>
+  const listeners = [];
+  const downloadListeners = new Set();
+  const stages = [];
+  let nextDownloadId = 1;
+  globalThis.chrome = {
+    runtime: {
+      id: "mock-ext-id",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      // 队列每次变化都会广播一份快照，记下每个任务经历过的 stage。
+      sendMessage: async (message) => {
+        if (message?.type === "QUEUE_UPDATED") {
+          (message.queue?.jobs || message.queue || []).forEach?.((job) => stages.push(`${job.id}|${job.state}|${job.stage}|retrying=${job.retrying}`));
+        }
+        return {};
+      }
+    },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({ preferences: { schemaVersion: 7, saveDestination: "browser" } }), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: {
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [],
+      sendMessage: async () => ({}),
+      create: async () => ({ id: 1 }),
+      remove: async () => {},
+      get: async () => ({ status: "complete" })
+    },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    // 浏览器下载：创建即在下一拍报告完成。
+    downloads: {
+      download: async () => {
+        const id = nextDownloadId++;
+        setTimeout(() => downloadListeners.forEach((fn) => fn({ id, state: { current: "complete" } })), 10);
+        return id;
+      },
+      cancel: async () => {},
+      search: async ({ id }) => [{ id, state: "complete", filename: `C:/Downloads/${id}.png` }],
+      onChanged: {
+        addListener: (fn) => downloadListeners.add(fn),
+        removeListener: (fn) => downloadListeners.delete(fn)
+      }
+    }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) {
+        const maybeAsync = fn(message, {}, (response) => resolve(response));
+        if (maybeAsync === true) handled = true;
+      }
+      if (!handled) resolve(null);
+    });
+  }
+
+  // 按 URL 里的 fault 标记注入故障：前 failTimes 次按 mode 失败，之后放行到真实文件。
+  const realFetch = globalThis.fetch.bind(globalThis);
+  const faultPlan = new Map();
+  const fetchCalls = new Map();
+  globalThis.fetch = async (input, init) => {
+    const url = String(input?.url || input);
+    const tag = new URL(url, location.href).searchParams.get("fault");
+    if (tag && faultPlan.has(tag)) {
+      fetchCalls.set(tag, (fetchCalls.get(tag) || 0) + 1);
+      const plan = faultPlan.get(tag);
+      if (plan.failTimes > 0) {
+        plan.failTimes -= 1;
+        if (plan.mode === "network") throw new TypeError("Failed to fetch");
+        return new Response("nope", { status: plan.mode });
+      }
+    }
+    return realFetch(input, init);
+  };
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  import { SAVE_RETRY_DELAYS_MS, isTransientSaveError } from "../background.js";
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // 每次取图 fetchImageBlob 会试若干候选地址；本地地址只有一个候选，
+  // 所以「一次任务尝试」= 网络错误时 1 次调用、HTTP 错误时 1 次调用。
+  function payload(tag) {
+    return {
+      destination: "browser",
+      site: "x",
+      name: `重试测试 ${tag}`,
+      website: "https://x.com/test/status/1",
+      sourceKey: `retry-test:${tag}`,
+      imageUrls: [`${location.origin}/tests/fixtures/square.png?fault=${tag}`],
+      media: [],
+      tags: [],
+      annotation: ""
+    };
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    // 测试里把退避缩短，产品默认是 2 秒 / 5 秒。
+    const productDelays = SAVE_RETRY_DELAYS_MS.slice();
+    check("产品默认退避为 2s / 5s", productDelays, [2000, 5000]);
+    SAVE_RETRY_DELAYS_MS.splice(0, 2, 60, 120);
+
+    // ---- 1. 分类 ----
+    const transient = [
+      new TypeError("Failed to fetch"),
+      Object.assign(new Error("aborted"), { name: "AbortError" }),
+      new Error("图片下载失败（HTTP 503，已尝试备用地址）"),
+      new Error("图片下载失败（HTTP 429，已尝试备用地址）"),
+      new Error("无法连接 Eagle。请先启动 Eagle，并确认本机 API 端口为 41595。"),
+      new Error("浏览器下载失败（NETWORK_FAILED）。")
+    ];
+    const permanent = [
+      new Error("图片下载失败（HTTP 404，已尝试备用地址）"),
+      new Error("找不到这条推文。信息流刷新后请重新点击对应按钮。"),
+      new Error("浏览器下载失败（USER_CANCELED）。"),
+      // 代码 bug 也是 TypeError，不能整类放行。
+      new TypeError("Cannot read properties of undefined (reading 'url')")
+    ];
+    check("暂时性错误全部判为可重试", transient.map(isTransientSaveError), transient.map(() => true));
+    check("永久性错误一个都不重试", permanent.map(isTransientSaveError), permanent.map(() => false));
+
+    // ---- 2. 网络抖一下：第一次失败，自动重试后成功 ----
+    faultPlan.set("once", { mode: "network", failTimes: 1 });
+    const once = await dispatch({ type: "ENQUEUE_SAVE", payload: payload("once"), jobId: "job-once" });
+    say(`抖一次的结果：${JSON.stringify(once)}`);
+    check("抖一次后自动重试成功", once?.ok, true);
+    check("取图共调用 2 次（失败 1 + 成功 1）", fetchCalls.get("once"), 2);
+    check("重试等待期间提示了用户",
+      stages.some((s) => s.startsWith("job-once|queued|网络不稳") && s.includes("第 1 次")), true);
+    check("等待重试时快照带 retrying 标记（队列面板据此显示倒计时文案）",
+      stages.some((s) => s.startsWith("job-once|queued|网络不稳") && s.endsWith("retrying=true")), true);
+
+    // ---- 3. 404：不重试，立即失败 ----
+    faultPlan.set("missing", { mode: 404, failTimes: 99 });
+    const missing = await dispatch({ type: "ENQUEUE_SAVE", payload: payload("missing"), jobId: "job-missing" });
+    check("404 直接失败", missing?.ok, false);
+    check("404 只请求了 1 次", fetchCalls.get("missing"), 1);
+    check("404 的报错不带「已自动重试」", /已自动重试/.test(missing?.error || ""), false);
+
+    // ---- 4. 一直断网：重试用完后失败，并说明重试过几次 ----
+    faultPlan.set("down", { mode: "network", failTimes: 99 });
+    const down = await dispatch({ type: "ENQUEUE_SAVE", payload: payload("down"), jobId: "job-down" });
+    check("持续断网最终失败", down?.ok, false);
+    check("共尝试 3 次（首次 + 自动重试 2 次）", fetchCalls.get("down"), 3);
+    say(`持续断网的报错：${down?.error}`);
+    check("报错说明已自动重试 2 次", /已自动重试 2 次/.test(down?.error || ""), true);
+
+    // ---- 5. 等待重试期间取消：不再重跑 ----
+    SAVE_RETRY_DELAYS_MS.splice(0, 2, 600, 600);
+    faultPlan.set("cancel", { mode: "network", failTimes: 99 });
+    const pending = dispatch({ type: "ENQUEUE_SAVE", payload: payload("cancel"), jobId: "job-cancel" });
+    await sleep(250);
+    const cancelResponse = await dispatch({ type: "CANCEL_JOB", jobId: "job-cancel" });
+    const cancelled = await pending;
+    await sleep(800);
+    check("取消请求被接受", cancelResponse?.ok, true);
+    check("等待重试时取消，任务标为已取消", cancelled?.cancelled, true);
+    check("取消后计时到了也没有再跑", fetchCalls.get("cancel"), 1);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__failures = failures;
+    window.__done = true;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

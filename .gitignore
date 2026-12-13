@@ -1,0 +1,35 @@
+# 操作系统 / 资源管理器
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+
+# 同步工具的临时与冲突文件（本目录位于同步盘内）
+*.tmp
+*.temp
+*.bak
+*~
+.~*
+~$*
+*.!sync
+*.sync-conflict-*
+.sync/
+.syncthing.*
+*.crdownload
+*.partial
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 打包产物
+*.zip
+*.crx
+*.pem
+dist/
+build/
+
+# 测试出图产物（tests/render-sample.js 的落盘目录）
+out/

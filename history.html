@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN" class="eagle-ui">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>剪藏记录 · EagleDrop</title>
+    <link rel="icon" href="icons/icon-32.png">
+    <link rel="stylesheet" href="icons.css">
+    <link rel="stylesheet" href="history.css">
+  </head>
+  <body>
+    <header class="page-header">
+      <div class="header-brand">
+        <h1><img src="icons/icon-128.png" width="32" height="32" alt="">剪藏记录</h1>
+        <p id="headerSummary">正在读取…</p>
+      </div>
+      <div class="header-actions">
+        <button id="selectModeButton" class="ghost-button" type="button">批量选择</button>
+        <button id="settingsLink" class="ghost-button" type="button">历史设置 ↗</button>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <label class="search-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="searchInput" type="search" placeholder="搜索标题、作者或正文…" autocomplete="off">
+      </label>
+      <div id="kindChips" class="chip-row" role="group" aria-label="按类型筛选">
+        <button class="chip is-active" type="button" data-kind="">全部</button>
+        <button class="chip" type="button" data-kind="share-card">分享图</button>
+        <button class="chip" type="button" data-kind="image">图片</button>
+        <button class="chip" type="button" data-kind="video">视频</button>
+        <button class="chip" type="button" data-kind="gif">GIF</button>
+        <button class="chip" type="button" data-kind="page">网页</button>
+      </div>
+      <select id="siteFilter" aria-label="按站点筛选">
+        <option value="">全部站点</option>
+      </select>
+    </div>
+
+    <div id="bulkBar" class="bulk-bar" hidden>
+      <span id="bulkCount">已选择 0 条</span>
+      <div class="bulk-actions">
+        <button id="bulkSelectAll" class="ghost-button" type="button">全选本页</button>
+        <button id="bulkSaveEagle" class="ghost-button" type="button">补存 Eagle</button>
+        <button id="bulkDelete" class="danger-button" type="button">删除所选</button>
+        <button id="bulkCancel" class="ghost-button" type="button">退出批量</button>
+      </div>
+    </div>
+
+    <main id="grid" class="grid" aria-live="polite"></main>
+    <div id="loadMoreSentinel" class="sentinel"></div>
+    <p id="emptyState" class="empty-state" hidden><img src="icons/mascot.webp" width="128" height="128" alt="">还没有匹配的记录。</p>
+
+    <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="记录详情">
+      <div class="lightbox-panel">
+        <button id="lightboxClose" class="lightbox-close" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+        <div class="lightbox-stage"><img id="lightboxImage" alt=""></div>
+        <div class="lightbox-info">
+          <h2 id="lightboxTitle"></h2>
+          <p id="lightboxMeta"></p>
+          <p id="lightboxText"></p>
+          <div id="lightboxActions" class="lightbox-actions"></div>
+        </div>
+      </div>
+    </div>
+
+    <script src="settings.js"></script>
+    <!-- history-db.js 与 history.js 同为 module，保证前者先完成赋值。 -->
+    <script type="module" src="history-db.js"></script>
+    <script type="module" src="history.js"></script>
+  </body>
+</html>

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN" class="eagle-ui">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EagleDrop · 设置</title>
+    <link rel="icon" href="icons/icon-32.png">
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><img src="icons/icon-128.png" alt=""></span>
+          <span><strong>EagleDrop</strong><small>设置</small></span>
+        </div>
+        <div id="saveState" class="save-state" role="status" aria-live="polite"><span></span>设置会自动保存</div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar" aria-label="设置分类">
+        <nav>
+          <a class="is-active" href="#general"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h3m4 0h9M8 4v4m8 2v4m-7 2v4"/></svg>常用</a>
+          <a href="#tags"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h7l9 9a2 2 0 0 1 0 2l-7 7a2 2 0 0 1-2 0l-9-9ZM8 8h.1"/></svg>自动标签</a>
+          <a href="#images"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 17l6-6 4 4 3-3 5 5M16 8h.1"/></svg>图片长图</a>
+          <a href="#video"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM10 9l5 3-5 3Z"/></svg>视频</a>
+          <a href="#interface"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M10 9v11"/></svg>界面与队列</a>
+          <a href="#collector"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4M8 9h8v6H8z"/></svg>页面采集</a>
+          <a href="#history"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8.5 8.5 0 1 1 .8 6M3 5v5h5M12 7v5l3 2"/></svg>剪藏历史</a>
+          <a href="#system"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M5 8h14M7 8v5a5 5 0 0 0 10 0V8m-5 10v3"/></svg>连接与高级</a>
+        </nav>
+        <div class="version">EagleDrop · 1.48.0</div>
+      </aside>
+
+      <div class="content">
+        <div class="intro eagle-scene">
+          <h1>偏好设置</h1>
+          <p>选择保存位置，调整图片、视频与采集方式。</p>
+        </div>
+
+        <section id="general" class="settings-section">
+          <header><div><h2>常用</h2><p>控制每次保存前后的基本行为。</p></div></header>
+          <div class="settings-card">
+            <label class="setting-row" for="saveDestination">
+              <span class="setting-copy"><strong>保存目标</strong><small>保存到 Eagle 素材库，或直接下载媒体到浏览器默认目录；浏览器下载不会嵌入注释与标签。</small></span>
+              <select id="saveDestination" data-setting="saveDestination"><option value="eagle">Eagle 素材库</option><option value="browser">浏览器下载</option></select>
+            </label>
+            <label class="setting-row" for="confirmBeforeSave">
+              <span class="setting-copy"><strong>保存前确认</strong><small>入队前修改标题、标签、目标文件夹和本次长图样式。</small></span>
+              <span class="switch"><input id="confirmBeforeSave" type="checkbox" data-setting="confirmBeforeSave"><span></span></span>
+            </label>
+            <label class="setting-row" for="xTextMode">
+              <span class="setting-copy"><strong>X 正文语言</strong><small>有中文译文时可保存译文，或把原文与译文一并写入注释。</small></span>
+              <select id="xTextMode" data-setting="xTextMode"><option value="original">原文</option><option value="translated">译文优先</option><option value="bilingual">双语</option></select>
+            </label>
+            <label class="setting-row" for="feedbackSound">
+              <span class="setting-copy"><strong>完成与失败提示音</strong><small>播放简短反馈音，不发送系统通知。</small></span>
+              <span class="switch"><input id="feedbackSound" type="checkbox" data-setting="feedbackSound"><span></span></span>
+            </label>
+          </div>
+        </section>
+
+        <section id="tags" class="settings-section">
+          <header><div><h2>自动标签</h2><p>保存到 Eagle 时自动追加的标签。多个标签用逗号或顿号隔开；浏览器下载不带标签，这里不生效。</p></div></header>
+          <div class="settings-card">
+            <div class="setting-row setting-note">
+              <span class="setting-copy"><strong>可用变量</strong><small>{作者} {站点} {日期} {年} {月} {域名}。变量取不到值时（比如网页没有作者），含这个变量的那一个标签会被跳过，不会留下半截标签。</small></span>
+              <span class="note-badge">分享图也适用</span>
+            </div>
+            <label class="setting-row" for="keepBuiltinTags">
+              <span class="setting-copy"><strong>保留插件自带标签</strong><small>站点名（X、微博…）与帖子里的话题标签。关掉后只留下面填写的标签。</small></span>
+              <span class="switch"><input id="keepBuiltinTags" type="checkbox" data-setting="keepBuiltinTags"><span></span></span>
+            </label>
+            <label class="setting-row" for="saveTagsAll"><span class="setting-copy"><strong>所有站点</strong><small>每次保存都会加上，例如「待整理」。</small></span><input id="saveTagsAll" class="text-input tag-input" type="text" maxlength="500" placeholder="例：待整理, {日期}" data-setting="saveTagsAll"></label>
+            <label class="setting-row" for="saveTagsX"><span class="setting-copy"><strong>X / Twitter</strong></span><input id="saveTagsX" class="text-input tag-input" type="text" maxlength="500" placeholder="例：X收藏, {作者}" data-setting="saveTagsX"></label>
+            <label class="setting-row" for="saveTagsWeibo"><span class="setting-copy"><strong>微博</strong></span><input id="saveTagsWeibo" class="text-input tag-input" type="text" maxlength="500" placeholder="例：微博收藏" data-setting="saveTagsWeibo"></label>
+            <label class="setting-row" for="saveTagsXiaohongshu"><span class="setting-copy"><strong>小红书</strong></span><input id="saveTagsXiaohongshu" class="text-input tag-input" type="text" maxlength="500" placeholder="例：小红书, 灵感" data-setting="saveTagsXiaohongshu"></label>
+            <label class="setting-row" for="saveTagsBilibili"><span class="setting-copy"><strong>Bilibili</strong></span><input id="saveTagsBilibili" class="text-input tag-input" type="text" maxlength="500" placeholder="例：B站视频, UP:{作者}" data-setting="saveTagsBilibili"></label>
+            <label class="setting-row" for="saveTagsHpoi"><span class="setting-copy"><strong>Hpoi</strong></span><input id="saveTagsHpoi" class="text-input tag-input" type="text" maxlength="500" placeholder="例：手办" data-setting="saveTagsHpoi"></label>
+            <label class="setting-row" for="saveTagsReddit"><span class="setting-copy"><strong>Reddit</strong></span><input id="saveTagsReddit" class="text-input tag-input" type="text" maxlength="500" placeholder="例：Reddit" data-setting="saveTagsReddit"></label>
+            <label class="setting-row" for="saveTagsWeb"><span class="setting-copy"><strong>其他网页</strong></span><input id="saveTagsWeb" class="text-input tag-input" type="text" maxlength="500" placeholder="例：网页收藏, {域名}" data-setting="saveTagsWeb"></label>
+          </div>
+        </section>
+
+        <section id="images" class="settings-section">
+          <header><div><h2>图片与长图</h2><p>先选择常用预设，需要时再展开细节。</p></div></header>
+          <div class="settings-stack">
+            <div class="settings-card">
+              <label class="setting-row" for="stitchPreset">
+                <span class="setting-copy"><strong>默认长图样式</strong><small>紧凑为无缝拼接；卡片与深色会自动配置留白、间距和圆角。</small></span>
+                <select id="stitchPreset" data-setting="stitchPreset"><option value="compact">紧凑</option><option value="card">卡片</option><option value="dark">深色</option><option value="custom">自定义</option></select>
+              </label>
+              <label class="setting-row" for="stitchWidth">
+                <span class="setting-copy"><strong>输出宽度</strong><small>自动沿用素材最大宽度，也可固定为常用社交媒体尺寸。</small></span>
+                <select id="stitchWidth" data-setting="stitchWidth"><option value="auto">自动</option><option value="1080">1080 px</option><option value="1440">1440 px</option><option value="2160">2160 px</option><option value="custom">自定义</option></select>
+              </label>
+              <label id="stitchCustomWidthRow" class="setting-row" for="stitchCustomWidth">
+                <span class="setting-copy"><strong>自定义宽度</strong><small>只在输出宽度选择“自定义”时使用。</small></span>
+                <span class="input-with-unit"><input id="stitchCustomWidth" class="number-input" type="number" min="480" max="4096" step="10" data-setting="stitchCustomWidth"><span>px</span></span>
+              </label>
+              <label class="setting-row" for="stitchFormat">
+                <span class="setting-copy"><strong>输出格式</strong><small>自动会在全部源图均为 PNG 时保留 PNG，否则输出 JPEG。</small></span>
+                <select id="stitchFormat" data-setting="stitchFormat"><option value="auto">自动</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select>
+              </label>
+              <label class="setting-row" for="stitchOverflow">
+                <span class="setting-copy"><strong>超长图处理</strong><small>超出安全高度时整体缩小、自动分段，或停止并提示。</small></span>
+                <select id="stitchOverflow" data-setting="stitchOverflow"><option value="scale">整体缩小</option><option value="split">自动分段</option><option value="error">停止并提示</option></select>
+              </label>
+              <label id="stitchSplitHeightRow" class="setting-row" for="stitchSplitHeight">
+                <span class="setting-copy"><strong>分段目标高度</strong><small>选择自动分段时，每张长图尽量不超过此高度。</small></span>
+                <span class="input-with-unit"><input id="stitchSplitHeight" class="number-input" type="number" min="5000" max="30000" step="1000" data-setting="stitchSplitHeight"><span>px</span></span>
+              </label>
+            </div>
+
+            <div class="settings-card">
+              <div class="setting-row setting-note">
+                <span class="setting-copy"><strong>这一组也能在生成分享图时直接改</strong><small>分享图弹窗里有「编辑外观」，改完立刻重排预览，选择会同步回这里成为默认值。</small></span>
+                <span class="note-badge">对着预览调</span>
+              </div>
+              <label class="setting-row" for="shareExportScale">
+                <span class="setting-copy"><strong>推文分享图导出倍率</strong><small>2× 正文笔画更清晰，文件约为 1× 的三倍；1× 体积小，但中文小字容易粗细不匀。</small></span>
+                <select id="shareExportScale" data-setting="shareExportScale"><option value="1">1×（1080px）</option><option value="2">2×（2160px，推荐）</option></select>
+              </label>
+              <label class="setting-row" for="shareFormat">
+                <span class="setting-copy"><strong>推文分享图格式</strong><small>WebP 体积更小；JPEG 兼容性最好但不支持透明背景。</small></span>
+                <select id="shareFormat" data-setting="shareFormat"><option value="png">PNG</option><option value="webp">WebP</option><option value="jpeg">JPEG</option></select>
+              </label>
+              <label class="setting-row" for="shareTheme">
+                <span class="setting-copy"><strong>分享图主题</strong><small>深色适合来自深色模式的内容；跟随设置与界面主题保持一致。</small></span>
+                <select id="shareTheme" data-setting="shareTheme"><option value="light">浅色</option><option value="dark">深色</option><option value="auto">跟随设置</option></select>
+              </label>
+              <label class="setting-row" for="shareBackground">
+                <span class="setting-copy"><strong>分享图背景</strong><small>渐变为主题配套的三段渐变；透明背景仅 PNG 与 WebP 支持；“无”让卡片铺满整图，去掉外圈留白、圆角与投影。</small></span>
+                <select id="shareBackground" data-setting="shareBackground"><option value="gradient">渐变</option><option value="solid">纯色</option><option value="transparent">透明</option><option value="none">无（铺满整图）</option></select>
+              </label>
+              <label id="shareBackgroundColorRow" class="setting-row" for="shareBackgroundColor">
+                <span class="setting-copy"><strong>纯色背景颜色</strong><small>只在背景选择“纯色”时生效。</small></span>
+                <input id="shareBackgroundColor" type="color" data-setting="shareBackgroundColor">
+              </label>
+              <div id="shareTransparentJpegNote" class="setting-row setting-note" hidden>
+                <span class="setting-copy"><strong>透明背景提示</strong><small>JPEG 不支持透明，选择 JPEG 时将自动使用纯色背景。</small></span>
+                <span class="note-badge">自动降级</span>
+              </div>
+              <label class="setting-row" for="showShareWatermark">
+                <span class="setting-copy"><strong>推文分享图水印</strong><small>在分享图右下角显示 EagleDrop 图标与品牌名；关闭后新生成的分享图不带水印。</small></span>
+                <span class="switch"><input id="showShareWatermark" type="checkbox" data-setting="showShareWatermark"><span></span></span>
+              </label>
+              <label class="setting-row" for="showShareQrCode">
+                <span class="setting-copy"><strong>底部显示二维码</strong><small>在页脚右下角加入指向原帖的二维码，方便扫码打开。二维码始终为浅底深色，不跟随深色主题反色。默认关闭。</small></span>
+                <span class="switch"><input id="showShareQrCode" type="checkbox" data-setting="showShareQrCode"><span></span></span>
+              </label>
+              <label class="setting-row" for="showShareMetrics">
+                <span class="setting-copy"><strong>分享图统计栏</strong><small>在卡片底部显示回复、转发、喜欢等数据；关闭只影响图片，Eagle 注释仍保留完整数据。</small></span>
+                <span class="switch"><input id="showShareMetrics" type="checkbox" data-setting="showShareMetrics"><span></span></span>
+              </label>
+              <label class="setting-row" for="showShareTranslationLabel">
+                <span class="setting-copy"><strong>分享图翻译来源行</strong><small>在正文上方显示「翻译自 ×语」一行；关闭后正文整体上移。</small></span>
+                <span class="switch"><input id="showShareTranslationLabel" type="checkbox" data-setting="showShareTranslationLabel"><span></span></span>
+              </label>
+              <label class="setting-row" for="shareBodyFontSize">
+                <span class="setting-copy"><strong>分享图正文字号</strong><small>固定字号，不随推文长短变化；卡片宽度不变，字越大每行装的字越少、图越高。</small></span>
+                <select id="shareBodyFontSize" data-setting="shareBodyFontSize"><option value="30">小（30px）</option><option value="36">标准（36px）</option><option value="42">大（42px）</option><option value="48">特大（48px）</option></select>
+              </label>
+              <label class="setting-row" for="shareAspect">
+                <span class="setting-copy"><strong>分享图画幅</strong><small>1:1 与 4:5 适合按比例裁切的平台；内容装不下时按实际高度输出，绝不裁切正文。</small></span>
+                <select id="shareAspect" data-setting="shareAspect"><option value="auto">自动</option><option value="1:1">1:1 正方形</option><option value="4:5">4:5 竖版</option></select>
+              </label>
+            </div>
+
+            <details class="settings-disclosure">
+              <summary><span><strong>外观细节</strong><small>间距、留白、背景、圆角与 JPEG 质量</small></span><i aria-hidden="true"></i></summary>
+              <div class="settings-card disclosure-card">
+                <label class="setting-row range-row" for="stitchGap"><span class="setting-copy"><strong>图片间距</strong><small>每张图片之间的距离。</small></span><span class="range-control"><input id="stitchGap" type="range" min="0" max="64" step="1" data-setting="stitchGap"><output for="stitchGap">0 px</output></span></label>
+                <label class="setting-row range-row" for="stitchPadding"><span class="setting-copy"><strong>四周留白</strong><small>长图边缘与素材之间的距离。</small></span><span class="range-control"><input id="stitchPadding" type="range" min="0" max="96" step="1" data-setting="stitchPadding"><output for="stitchPadding">0 px</output></span></label>
+                <label class="setting-row" for="stitchBackground"><span class="setting-copy"><strong>背景颜色</strong><small>支持 transparent、CSS 颜色名称或 #RRGGBB。</small></span><input id="stitchBackground" class="text-input short-input" type="text" maxlength="24" placeholder="transparent" data-setting="stitchBackground"></label>
+                <label class="setting-row range-row" for="stitchRadius"><span class="setting-copy"><strong>图片圆角</strong><small>卡片样式默认 12 px；紧凑样式为 0。</small></span><span class="range-control"><input id="stitchRadius" type="range" min="0" max="48" step="1" data-setting="stitchRadius"><output for="stitchRadius">0 px</output></span></label>
+                <label class="setting-row range-row" for="jpegQuality"><span class="setting-copy"><strong>JPEG 质量</strong><small>只影响包含 JPEG/WebP 的拼接长图。</small></span><span class="range-control"><input id="jpegQuality" type="range" min="70" max="100" step="1" data-setting="jpegQuality"><output for="jpegQuality">95</output></span></label>
+              </div>
+            </details>
+
+            <details class="settings-disclosure">
+              <summary><span><strong>画布保护上限</strong><small>通常无需修改；用于控制拼接时的内存占用</small></span><i aria-hidden="true"></i></summary>
+              <div class="settings-card disclosure-card">
+                <label class="setting-row" for="maxCanvasWidth"><span class="setting-copy"><strong>最大宽度</strong><small>超过后按比例缩小。</small></span><span class="input-with-unit"><input id="maxCanvasWidth" class="number-input" type="number" min="1024" max="16384" step="256" data-setting="maxCanvasWidth"><span>px</span></span></label>
+                <label class="setting-row" for="maxCanvasHeight"><span class="setting-copy"><strong>最大高度</strong><small>图片较多时会缩放或按策略分段。</small></span><span class="input-with-unit"><input id="maxCanvasHeight" class="number-input" type="number" min="5000" max="60000" step="1000" data-setting="maxCanvasHeight"><span>px</span></span></label>
+                <label class="setting-row" for="maxCanvasMegapixels"><span class="setting-copy"><strong>最大像素</strong><small>数值越大，拼接时占用的内存越高。</small></span><span class="input-with-unit"><input id="maxCanvasMegapixels" class="number-input" type="number" min="20" max="160" step="5" data-setting="maxCanvasMegapixels"><span>MP</span></span></label>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section id="video" class="settings-section">
+          <header><div><h2>视频</h2><p>默认保持一键最高画质，同时提供真实清晰度选择。</p></div></header>
+          <div class="settings-card">
+            <label class="setting-row" for="showVideoQualityMenu">
+              <span class="setting-copy"><strong>X 视频清晰度菜单</strong><small>在“存视频”旁显示展开按钮，只列出当前视频实际可用的分辨率；主按钮仍直接保存最高画质。</small></span>
+              <span class="switch"><input id="showVideoQualityMenu" type="checkbox" data-setting="showVideoQualityMenu"><span></span></span>
+            </label>
+            <div class="setting-row setting-note">
+              <span class="setting-copy"><strong>Bilibili 清晰度</strong><small>继续使用视频页或 popup 返回的账号真实可用档位，不受此开关影响。</small></span>
+              <span class="note-badge">自动识别</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="interface" class="settings-section">
+          <header><div><h2>界面与队列</h2><p>调整外观、动效和任务展示。</p></div></header>
+          <div class="settings-card">
+            <label class="setting-row" for="themeMode"><span class="setting-copy"><strong>界面主题</strong><small>自动会让网页队列跟随所在页面的明暗背景。</small></span><select id="themeMode" data-setting="themeMode"><option value="auto">自动</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+            <label class="setting-row" for="motionMode"><span class="setting-copy"><strong>动画反馈</strong><small>完整模式保留轻量回弹与进度动效；精简模式关闭动画。</small></span><select id="motionMode" data-setting="motionMode"><option value="full">完整</option><option value="system">跟随系统</option><option value="reduced">精简</option></select></label>
+            <label class="setting-row" for="panelPosition"><span class="setting-copy"><strong>网页队列位置</strong><small>选择已启用页面上的保存队列停靠位置。</small></span><select id="panelPosition" data-setting="panelPosition"><option value="bottom-right">右下角</option><option value="bottom-left">左下角</option></select></label>
+            <label class="setting-row" for="showThumbnails"><span class="setting-copy"><strong>显示任务缩略图</strong><small>关闭后队列更紧凑，也能减少额外图片请求。</small></span><span class="switch"><input id="showThumbnails" type="checkbox" data-setting="showThumbnails"><span></span></span></label>
+            <label class="setting-row range-row" for="completedRetentionSeconds"><span class="setting-copy"><strong>完成任务保留时间</strong><small>失败任务会继续保留以便重试。</small></span><span class="range-control"><input id="completedRetentionSeconds" type="range" min="3" max="60" step="1" data-setting="completedRetentionSeconds"><output for="completedRetentionSeconds">15 秒</output></span></label>
+          </div>
+        </section>
+
+        <section id="collector" class="settings-section">
+          <header><div><h2>页面采集</h2><p>采集面板的默认视图与保存方式，也可以在面板内的“视图”菜单里随时调整。</p></div></header>
+          <div class="settings-card">
+            <label class="setting-row" for="collectorViewMode"><span class="setting-copy"><strong>默认视图</strong><small>网格一屏可见十几条；列表显示完整的标题与文件信息。</small></span><select id="collectorViewMode" data-setting="collectorViewMode"><option value="grid">网格</option><option value="list">列表</option></select></label>
+            <label class="setting-row range-row" for="collectorGridColumns"><span class="setting-copy"><strong>网格列数</strong><small>列数越多格子越小；5 列起不再显示文件信息行。</small></span><span class="range-control"><input id="collectorGridColumns" type="range" min="2" max="6" step="1" data-setting="collectorGridColumns"><output for="collectorGridColumns">4</output></span></label>
+            <label class="setting-row" for="collectorImageMode"><span class="setting-copy"><strong>多图保存方式</strong><small>拼长图会把一条内容里的多张图纵向拼成一张；分别保存则每张单独入库。</small></span><select id="collectorImageMode" data-setting="collectorImageMode"><option value="stitch">拼长图</option><option value="separate">分别保存</option></select></label>
+          </div>
+        </section>
+
+        <section id="history" class="settings-section">
+          <header><div><h2>剪藏历史</h2><p>本机记录保存与生成过的内容，方便回溯；只存在这台电脑，不会同步，也不会影响 Eagle 中的素材。</p></div></header>
+          <div class="settings-card">
+            <label class="setting-row" for="clipHistoryEnabled"><span class="setting-copy"><strong>记录剪藏历史</strong><small>关闭后不再写入新记录，已有记录仍保留；无痕窗口中的操作始终不记录。</small></span><span class="switch"><input id="clipHistoryEnabled" type="checkbox" data-setting="clipHistoryEnabled"><span></span></span></label>
+            <label class="setting-row range-row" for="clipHistoryLimit"><span class="setting-copy"><strong>最多保留条数</strong><small>超出后按时间淘汰最早的记录。</small></span><span class="range-control"><input id="clipHistoryLimit" type="range" min="50" max="5000" step="50" data-setting="clipHistoryLimit"><output for="clipHistoryLimit">500 条</output></span></label>
+            <label class="setting-row range-row" for="clipHistoryMaxMegabytes"><span class="setting-copy"><strong>最多占用空间</strong><small>分享图会保留完整原件，其余内容只存缩略图。</small></span><span class="range-control"><input id="clipHistoryMaxMegabytes" type="range" min="128" max="8192" step="128" data-setting="clipHistoryMaxMegabytes"><output for="clipHistoryMaxMegabytes">1024 MB</output></span></label>
+            <label class="setting-row range-row" for="clipHistoryRetentionDays"><span class="setting-copy"><strong>保留天数</strong><small>0 表示永久保留，直到触发条数或空间上限。</small></span><span class="range-control"><input id="clipHistoryRetentionDays" type="range" min="0" max="365" step="1" data-setting="clipHistoryRetentionDays"><output for="clipHistoryRetentionDays">永久</output></span></label>
+            <div class="setting-row connection-test-row"><span class="setting-copy"><strong>当前用量</strong><small id="historyUsage">正在读取…</small></span><button id="clearHistory" class="secondary-button" type="button">清空全部历史</button></div>
+          </div>
+        </section>
+
+        <section id="system" class="settings-section">
+          <header><div><h2>连接与高级</h2><p>Eagle 连接放在这里，资源限制默认收起。</p></div></header>
+          <div class="settings-stack">
+            <div class="settings-card">
+              <label class="setting-row" for="eaglePort"><span class="setting-copy"><strong>Eagle API 端口</strong><small>默认 41595；仅保存在当前电脑。</small></span><input id="eaglePort" class="number-input" type="number" min="1024" max="65535" step="1" data-setting="eaglePort"></label>
+              <div class="setting-row connection-test-row"><span class="setting-copy"><strong>连接诊断</strong><small id="connectionDetail">检测 Eagle 是否正在运行，以及当前端口能否访问。</small></span><button id="testConnection" class="secondary-button" type="button">测试连接</button></div>
+            </div>
+            <details class="settings-disclosure">
+              <summary><span><strong>高级与恢复</strong><small>单文件上限、队列历史和恢复默认</small></span><i aria-hidden="true"></i></summary>
+              <div class="settings-card disclosure-card">
+                <label class="setting-row" for="maxImportMegabytes"><span class="setting-copy"><strong>单文件处理上限</strong><small>超过时停止任务，避免浏览器后台内存不足。</small></span><span class="input-with-unit"><input id="maxImportMegabytes" class="number-input" type="number" min="50" max="800" step="25" data-setting="maxImportMegabytes"><span>MB</span></span></label>
+                <label class="setting-row" for="queueHistoryLimit"><span class="setting-copy"><strong>队列历史上限</strong><small>历史保存在当前浏览器会话中。</small></span><span class="input-with-unit"><input id="queueHistoryLimit" class="number-input" type="number" min="8" max="60" step="1" data-setting="queueHistoryLimit"><span>项</span></span></label>
+                <div class="setting-row danger-row"><span class="setting-copy"><strong>恢复默认设置</strong><small>不会删除 Eagle 素材或队列任务。</small></span><button id="resetSettings" class="danger-button" type="button">恢复默认</button></div>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script src="settings.js"></script>
+    <!-- history-db.js 是 ES module，会 defer 到文档解析后执行；
+         options.js 必须同为 module 才能保证它先于 options.js 完成赋值。 -->
+    <script type="module" src="history-db.js"></script>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

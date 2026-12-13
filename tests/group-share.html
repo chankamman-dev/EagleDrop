@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>推文长图测试（多卡拼接 · 页脚只在末张 · 背景连续）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 230px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">推文长图（018）</h1>
+<div class="row">
+  <div id="cards" class="row"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  // 三条长短不同的推文。**每条都必须够长**：卡片太矮会撞到 composeShareOutput 的
+  // Math.max(620, …) 下限，高度差被截断成 0，一切按几何反推的断言都变成假阴性
+  // （016 / 017 / 023 / 024 各栽过一次）。
+  const TEXTS = [
+    "第一条。这条推文需要足够长，好让单卡的自然高度越过 620px 的画布下限，"
+      + "否则后面所有按高度做的断言都会被下限吃掉，测出来恒等于 0。再补一句凑够三行。",
+    "第二条。中间这张卡不该有分隔线、日期、链接、水印与二维码，但互动数据要保留，"
+      + "因为每条推文的互动数据是各自的内容而不是整张图的元信息。同样要够长。",
+    "第三条。最后这张卡承载整张长图的页脚：分隔线、日期、来源链接、水印、二维码，"
+      + "都只应该在这里出现一次。这条也要足够长，避免触发画布高度下限。"
+  ];
+  const card = (index) => ({
+    statusId: `700${index}`,
+    authorName: "线程测试", handle: "@thread", verified: false,
+    text: TEXTS[index],
+    website: `https://x.com/thread/status/700${index}`,
+    datetime: new Date("2026-08-14T10:00:00+08:00").toISOString(),
+    metrics: { replies: "4", reposts: "16", likes: "212", bookmarks: "57", views: "3.6万" }
+  });
+
+  async function renderGroup(cards, overrides) {
+    const r = await dispatch({ type: "RENDER_TWEET_GROUP_CARD", cards, overrides, group: "thread" });
+    if (!r?.ok) throw new Error("长图渲染失败: " + (r?.error || "无响应"));
+    return r;
+  }
+  async function renderSingle(one, overrides) {
+    const r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: one, overrides });
+    if (!r?.ok) throw new Error("单卡渲染失败: " + (r?.error || "无响应"));
+    return r;
+  }
+  async function pixels(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    return { x, w: img.naturalWidth, h: img.naturalHeight };
+  }
+  function addFigure(caption, dataUrl) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+  const lum = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+  // 某一行里，卡片内容区（避开左右外圈留白）有没有深色墨迹。
+  const inkInRow = (p, y, threshold = 170) => {
+    for (let x = 120; x < p.w - 120; x += 2) {
+      if (lum(p.x.getImageData(x, y, 1, 1).data) < threshold) return true;
+    }
+    return false;
+  };
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      shareExportScale: 1, shareFormat: "png", shareTheme: "light",
+      shareBackground: "gradient", shareAspect: "auto", shareBodyFontSize: 36,
+      showShareMetrics: true, showShareTranslationLabel: true,
+      showShareWatermark: true, showShareQrCode: true
+    });
+
+    // ---- 1. 单卡路径未被多卡改造破坏 ----
+    const single = await renderSingle(card(0));
+    const groupOfOne = await renderGroup([card(0)]);
+    check("只有一条时长图退回单卡（尺寸完全一致）",
+      [groupOfOne.width, groupOfOne.height], [single.width, single.height]);
+    check("退回单卡时文件名也走单卡命名", /推文分享图/.test(groupOfOne.filename), true);
+
+    // ---- 2. 三卡长图的总高 ----
+    const three = await renderGroup([card(0), card(1), card(2)]);
+    addFigure("三条线程长图", three.dataUrl);
+    addFigure("对照：单卡", single.dataUrl);
+    say(`单卡 ${single.height}px，三卡 ${three.height}px`);
+    check("长图宽度仍为 1080", three.width, 1080);
+    // 三张卡各自比单卡矮（中间两张没页脚），但总高必须远超单卡。
+    check("三卡长图明显高于单卡", three.height > single.height * 2, true);
+    check("文件名标出条数", /长图 3 条/.test(three.filename), true);
+
+    // ---- 3. 二维码在整张长图里只画一次 ----
+    // **不要去数"二维码有几段"**：二维码内部本来就是黑白相间的条纹，按行扫会数出
+    // 几十段；而卡片 surface 是纯白，靠"找白块"也分不出底板与卡片。
+    //
+    // 改成量墨：二维码那一列（内容区右缘往左 96px）的暗像素总数，开关二维码各测一次，
+    // 增量就是"画了多少个二维码"。长图的增量若与单卡相同，就说明只画了一次。
+    // 判定依据是像素统计，与渲染时用的坐标无关（017 的教训：不要用被测对象自己的几何）。
+    const qrColumnInk = (p) => {
+      let ink = 0;
+      for (let y = 0; y < p.h; y += 1) {
+        for (let x = p.w - 205; x < p.w - 110; x += 2) {
+          if (lum(p.x.getImageData(x, y, 1, 1).data) < 120) ink += 1;
+        }
+      }
+      return ink;
+    };
+    const threeNoQr = await renderGroup([card(0), card(1), card(2)], { showShareQrCode: false });
+    const singleNoQr = await renderSingle(card(0), { showShareQrCode: false });
+    const groupQrInk = qrColumnInk(await pixels(three.dataUrl))
+      - qrColumnInk(await pixels(threeNoQr.dataUrl));
+    const singleQrInk = qrColumnInk(await pixels(single.dataUrl))
+      - qrColumnInk(await pixels(singleNoQr.dataUrl));
+    say(`二维码墨量：长图 +${groupQrInk}，单卡 +${singleQrInk}`);
+    check("单卡确实画了二维码（探针有效）", singleQrInk > 400, true);
+    // 画两次就会是两倍，宽松到 1.4 倍仍能把"每张卡各一个"抓出来。
+    check("长图里的二维码只有一个", groupQrInk < singleQrInk * 1.4, true);
+
+    // 而且它必须落在**最后一张卡**上，不是第一张。
+    const p3 = await pixels(three.dataUrl);
+    const pNoQr = await pixels(threeNoQr.dataUrl);
+    let lastQrRow = -1;
+    for (let y = p3.h - 1; y > 0; y -= 1) {
+      let ink = 0;
+      for (let x = p3.w - 205; x < p3.w - 110; x += 2) {
+        if (lum(p3.x.getImageData(x, y, 1, 1).data) < 120) ink += 1;
+      }
+      if (ink > 8) { lastQrRow = y; break; }
+    }
+    say(`右侧最后一行墨迹位于 y=${lastQrRow}（整图高 ${p3.h}）`);
+    check("二维码在最后一张卡上（落在下三分之一）", lastQrRow > p3.h * 0.66, true);
+    void pNoQr;
+
+    // ---- 4. 卡片之间确实有间隙，且间隙是背景不是卡片 ----
+    // 卡片是白色 surface，背景是浅灰渐变。沿左内缘（外圈留白之内、卡片之内）竖着扫，
+    // 找出"非卡片色"的横带——两张卡之间应当正好有两条这样的带（3 张卡 = 2 个缝）。
+    const gapBands = (p) => {
+      const isCardSurface = (y) => {
+        const d = p.x.getImageData(80, y, 1, 1).data;
+        return d[0] > 250 && d[1] > 250 && d[2] > 250;
+      };
+      let bands = 0;
+      let inGap = false;
+      // 跳过首尾的外圈留白（48px + 投影），只看卡片堆内部。
+      for (let y = 110; y < p.h - 110; y += 1) {
+        const gap = !isCardSurface(y);
+        if (gap && !inGap) bands += 1;
+        inGap = gap;
+      }
+      return bands;
+    };
+    const gaps = gapBands(p3);
+    say(`卡片堆内部的非卡片色横带：${gaps} 条（3 张卡应有 2 条缝）`);
+    check("三张卡之间有两条间隙", gaps, 2);
+
+    // ---- 5. 中间卡片没有页脚元信息，但有互动数据 ----
+    // 用"开关互动数据看高度差"来证明**每张卡**都画了互动数据。
+    // ⚠️ 必须先关掉二维码再测：末张的 footerBandHeight = max(footerLeftHeight, qrSize)，
+    // 96px 的二维码会把左列 100 → 60 的差压成 4px，量出来是 84 而不是 120，
+    // 看起来像"有张卡没画互动数据"——纯粹是被 max() 吃掉了。
+    const withMetrics = await renderGroup([card(0), card(1), card(2)], { showShareQrCode: false });
+    await EagleSettings.update({ showShareMetrics: false });
+    const withoutMetrics = await renderGroup([card(0), card(1), card(2)], { showShareQrCode: false });
+    await EagleSettings.update({ showShareMetrics: true });
+    const delta = withMetrics.height - withoutMetrics.height;
+    say(`关掉互动数据后长图矮了 ${delta}px`);
+    // 末张 100 → 60 差 40；head 与 middle 各 40 → 0，各差 40。合计 120。
+    check("三张卡都画了互动数据（高度差 = 3 × 40）", delta, 120);
+
+    // 反过来证明中间卡**没有**页脚元信息：若三张都带完整页脚，
+    // 每张的 footerLeftHeight 都会是 100，长图要比现在高 2 × 60。
+    const singleFooterless = await renderSingle(card(1), { showShareQrCode: false });
+    const singleTail = await renderSingle(card(2), { showShareQrCode: false });
+    const allTailHeight = singleFooterless.height + singleTail.height
+      + (await renderSingle(card(0), { showShareQrCode: false })).height
+      - 96 * 2 + 24 * 2;
+    say(`三张卡各自单独渲染再拼 = ${allTailHeight}px，实际长图 = ${withMetrics.height}px`);
+    // 每张中间卡省下 92px：左列 100 → 40（日期与链接两行没了），
+    // 分隔线上留白 40 → 32（gapBlock），分隔线下留白 24 → 0。两张共 184。
+    check("中间两张确实省掉了页脚（比三张完整卡矮 2 × 92）",
+      allTailHeight - withMetrics.height, 184);
+
+    // ---- 6. 画幅预设在长图下自动失效 ----
+    const squared = await renderGroup([card(0), card(1), card(2)], { shareAspect: "1:1" });
+    check("长图忽略 1:1 画幅（高度不被压成 1080）", squared.height, three.height);
+    check("长图带回 aspectIgnored 提示", squared.aspectIgnored, true);
+    const singleSquared = await renderSingle(card(0), { shareAspect: "1:1" });
+    check("单卡的画幅预设仍然生效", singleSquared.height, 1080);
+    check("单卡不报 aspectIgnored", singleSquared.aspectIgnored, false);
+
+    // ---- 7. 超出 25 条被截断 ----
+    const many = await renderGroup(Array.from({ length: 30 }, (_, i) => card(i % 3)));
+    check("超过 25 条时截断而不是报错", many.width, 1080);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__done = true;
+  }
+
+  run().catch((error) => {
+    say(`FAIL  运行异常：${error?.message || error}`, "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

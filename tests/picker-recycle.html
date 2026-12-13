@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>勾选浮层：虚拟列表回收后勾选与数据不丢</title>
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-share.css">
+<style>
+  body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+  .cell { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin: 10px 0; width: 520px; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; margin-top: 12px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:16px">勾选浮层：X / 微博的虚拟列表把滚走的条目移出 DOM 之后</h1>
+<p>线上「挑几条回复一起拼」失效的原因：用户往下翻去勾回复时，顶部的原推文与先勾的回复
+已被站点回收出 DOM——旧实现确认时只认还在 DOM 里的条目，再回页面按 id 找元素取数据，
+取不到就整体报错。这里模拟回收，验证勾选、顺序与卡片数据都留得住。</p>
+<div id="stage"></div>
+<div id="log">运行中…</div>
+
+<script>
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, sendMessage: async () => ({}),
+      onMessage: { addListener: () => {} }, onInstalled: { addListener: () => {} } },
+    storage: { sync: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [] }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script>
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say((ok ? "PASS  " : "FAIL  ") + label + (ok ? "" : "\n        期望 " + JSON.stringify(expected) + "，实际 " + JSON.stringify(actual)), ok ? "pass" : "fail");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const RESCAN = 800; // 浮层每 700ms 重扫一次
+
+  const stage = document.querySelector("#stage");
+  // 站点渲染一条：每次都是**新元素**，正如虚拟列表回收后重建的节点。
+  function cell(key, text = `内容 ${key}`) {
+    const el = document.createElement("div");
+    el.className = "cell";
+    el.dataset.key = key;
+    el.textContent = text;
+    return el;
+  }
+  const collect = () => Array.from(stage.querySelectorAll(".cell"))
+    .map((element) => ({ key: element.dataset.key, element, locked: element.dataset.key === "k0" }));
+  const boxFor = (key) => {
+    const el = stage.querySelector(`[data-key="${key}"]`);
+    if (!el) return null;
+    // 复选框挂在 body 上，靠位置对应：取与元素顶边最近的那个。
+    const top = el.getBoundingClientRect().top + 10;
+    return Array.from(document.querySelectorAll(".eagle-reply-check"))
+      .find((box) => Math.abs(parseFloat(box.style.top) - Math.max(8, Math.round(top))) <= 1) || null;
+  };
+  const confirmButton = () => Array.from(document.querySelectorAll(".eagle-reply-action"))
+    .find((b) => b.classList.contains("is-primary"));
+  const countText = () => document.querySelector(".eagle-reply-count")?.textContent || "";
+
+  async function scenario(withSnapshot) {
+    stage.replaceChildren(...["k0", "k1", "k2", "k3", "k4"].map((k) => cell(k)));
+    const snapshotCalls = [];
+    const picked = EagleShared.createNodePicker({
+      collect,
+      snapshot: withSnapshot
+        ? (key, element) => { snapshotCalls.push(key); return { key, text: element.textContent }; }
+        : undefined
+    });
+    await sleep(120);
+    boxFor("k1").click();
+    boxFor("k2").click();
+    await sleep(60);
+    check(`${withSnapshot ? "[快照]" : "[仅 key]"} 勾了两条后计数`, countText(), "已选 3 条");
+
+    // 往下翻：顶部 k0 / k1 被回收，底部加载出 k5 / k6。
+    stage.querySelector('[data-key="k0"]').remove();
+    stage.querySelector('[data-key="k1"]').remove();
+    stage.append(cell("k5"), cell("k6"));
+    await sleep(RESCAN);
+    check(`${withSnapshot ? "[快照]" : "[仅 key]"} 被回收的勾选仍计入`, countText(), "已选 3 条");
+    boxFor("k5").click();
+    await sleep(60);
+
+    // 再翻回去：k1 以**新元素**重新出现，复选框应恢复勾选态；
+    // 更早的 k-1 也被加载出来，排在 k1 之前。
+    stage.prepend(cell("k-1"), cell("k1", "内容 k1（重建后）"));
+    await sleep(RESCAN);
+    check(`${withSnapshot ? "[快照]" : "[仅 key]"} 重建的条目恢复勾选态`, boxFor("k1")?.dataset.checked, "true");
+    boxFor("k-1").click();
+    await sleep(60);
+
+    confirmButton().click();
+    const result = await picked;
+    return { result, snapshotCalls };
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+
+    const keysOnly = await scenario(false);
+    check("[仅 key] 结果包含已回收的条目，且按页面顺序", keysOnly.result, ["k0", "k-1", "k1", "k2", "k5"]);
+
+    const withSnap = await scenario(true);
+    check("[快照] 返回的是快照数据，顺序同页面",
+      withSnap.result.map((item) => item.key), ["k0", "k-1", "k1", "k2", "k5"]);
+    check("[快照] 已回收的原贴数据仍在（勾选时拍下）",
+      withSnap.result.find((item) => item.key === "k0")?.text, "内容 k0");
+    check("[快照] 每条只拍一次（重建不重拍）",
+      withSnap.snapshotCalls.slice().sort(), ["k-1", "k0", "k1", "k2", "k5"]);
+
+    // 快照失败的条目被跳过而不是让整次导出失败。
+    stage.replaceChildren(...["k0", "k1", "k2"].map((k) => cell(k)));
+    const partial = EagleShared.createNodePicker({
+      collect,
+      snapshot: (key) => { if (key === "k1") throw new Error("取不到"); return { key }; }
+    });
+    await sleep(120);
+    boxFor("k1").click();
+    boxFor("k2").click();
+    await sleep(60);
+    confirmButton().click();
+    check("快照失败的那条被跳过，其余照常返回", (await partial).map((item) => item.key), ["k0", "k2"]);
+
+    stage.replaceChildren(cell("k0"), cell("k1"));
+    const reused = EagleShared.createNodePicker({ collect, snapshot: (key) => ({ key }) });
+    await sleep(120);
+    boxFor("k1").click();
+    stage.lastElementChild.dataset.key = "k2";
+    await sleep(RESCAN);
+    check("节点复用不会堆叠旧复选框", document.querySelectorAll(".eagle-reply-check").length, 2);
+    check("复用节点的新回复不继承旧勾选", boxFor("k2")?.dataset.checked, "false");
+    boxFor("k2").click();
+    confirmButton().click();
+    check("复用前后的两条回复都有独立快照", (await reused).map(item => item.key).sort(), ["k0", "k1", "k2"]);
+
+    // 取消仍返回空数组，调用方据此维持原样。
+    stage.replaceChildren(...["k0", "k1"].map((k) => cell(k)));
+    const cancelled = EagleShared.createNodePicker({ collect, snapshot: (key) => ({ key }) });
+    await sleep(120);
+    EagleShared.closeNodePicker();
+    check("取消返回空数组", await cancelled, []);
+    check("关闭后浮层清干净", document.querySelectorAll(".eagle-reply-check, .eagle-reply-bar").length, 0);
+
+    say("");
+    say(failures ? ("=== " + failures + " 项失败 ===") : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+  run().catch((e) => {
+    say("FAIL  运行异常：" + (e && e.stack || e), "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

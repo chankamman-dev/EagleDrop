@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>剪藏记录独立页测试（plan 021）</title>
+<link rel="stylesheet" href="../history.css">
+<style>
+  body { min-width: auto; padding: 16px; }
+  #log { position: fixed; z-index: 99; right: 12px; bottom: 12px; width: 460px; max-height: 70vh; overflow: auto;
+    white-space: pre-wrap; font: 11.5px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<div id="log">运行中…</div>
+<script>
+  // ---- 扩展环境桩（必须在 module 前同步建立） ----
+  const sent = [];
+  globalThis.chrome = {
+    runtime: {
+      sendMessage: async (message) => {
+        sent.push(message);
+        if (message.type === "RENDER_TWEET_SHARE_CARD") {
+          // 模拟重渲染：真实后台会写一条新历史，这里手工补一条以验证 UI 刷新。
+          return { ok: true, dataUrl: "data:image/png;base64,iVBORw0KGgo=", historyId: "regen-1" };
+        }
+        if (message.type === "SAVE_GENERATED_TO_EAGLE") return { ok: true, itemId: "ITEM-NEW" };
+        return { ok: true };
+      },
+      openOptionsPage() {},
+      getURL: (p) => "../" + p
+    },
+    tabs: { create: async () => ({ id: 9 }) },
+    downloads: { download: async () => 1 }
+  };
+  globalThis.EagleSettings = {
+    ready: Promise.resolve({ themeMode: "light" }),
+    get: () => ({ themeMode: "light" }),
+    subscribe() { return () => {}; }
+  };
+  // 让 confirm 自动通过，便于测试批量删除
+  globalThis.confirm = () => true;
+</script>
+<script type="module">
+  import * as History from "../history-db.js";
+
+  const harness = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); harness.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n     期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 等"当前这次加载结算"而不是猜时长：搜索有 200ms 防抖，之后还要走一次 IDB。
+  async function settled(afterDebounce = 260) {
+    await wait(afterDebounce);
+    await globalThis.__historyPending;
+    await wait(30);
+  }
+  function fakeBlob(bytes, type = "image/webp") { return new Blob([new Uint8Array(bytes)], { type }); }
+
+  async function run() {
+    // --- 准备数据：3 站点 × 多类型，其中 2 条是带原件的分享图 ---
+    await History.clearAll();
+    const base = Date.now();
+    const seed = [
+      { id: "h1", createdAt: base - 1000, kind: "share-card", site: "x", title: "分享图 甲", author: "作者甲", text: "包含关键词 durian", destination: "none", thumbBlob: fakeBlob(50), fileBlob: fakeBlob(200, "image/png"), payload: { statusId: "1", text: "原稿" }, filename: "甲.png" },
+      { id: "h2", createdAt: base - 2000, kind: "image", site: "weibo", title: "微博图片", author: "作者乙", text: "普通正文", destination: "eagle", eagleItemIds: ["ITEM-A"], thumbBlob: fakeBlob(50) },
+      { id: "h3", createdAt: base - 3000, kind: "video", site: "bilibili", title: "B 站视频", author: "作者丙", text: "视频说明", destination: "browser", thumbBlob: fakeBlob(50) },
+      { id: "h4", createdAt: base - 4000, kind: "share-card", site: "x", title: "分享图 乙", author: "作者甲", text: "另一条", destination: "none", thumbBlob: fakeBlob(50), fileBlob: fakeBlob(200, "image/png"), payload: { statusId: "2" }, filename: "乙.png" },
+      { id: "h5", createdAt: base - 5000, kind: "page", site: "example.com", title: "网页记录", author: "", text: "网页正文", destination: "browser", thumbBlob: fakeBlob(50) }
+    ];
+    for (const item of seed) await History.addEntry(item, {});
+
+    // --- 注入真实 history.html 结构后加载 history.js ---
+    const html = await (await fetch("../history.html")).text();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    parsed.querySelectorAll("script").forEach((s) => s.remove());
+    const holder = document.createElement("div");
+    holder.innerHTML = parsed.body.innerHTML;
+    document.body.insertBefore(holder, harness);
+    await import("../history.js");
+    await wait(500);
+
+    const grid = document.querySelector("#grid");
+    check("默认渲染 5 条卡片", grid.querySelectorAll(".card").length, 5);
+    check("按时间倒序（首条为最新）", grid.querySelector(".card").dataset.id, "h1");
+    check("统计摘要显示条数", document.querySelector("#headerSummary").textContent.includes("5"), true);
+
+    // --- 搜索 ---
+    const search = document.querySelector("#searchInput");
+    search.value = "durian";
+    search.dispatchEvent(new Event("input"));
+    await settled();
+    check("关键词搜索命中 1 条", grid.querySelectorAll(".card").length, 1);
+    search.value = "";
+    search.dispatchEvent(new Event("input"));
+    await settled();
+    check("清空搜索恢复全量", grid.querySelectorAll(".card").length, 5);
+
+    // --- 类型筛选 ---
+    [...document.querySelectorAll("#kindChips .chip")].find((c) => c.dataset.kind === "share-card").click();
+    await settled(0);
+    check("类型筛选=分享图 命中 2 条", grid.querySelectorAll(".card").length, 2);
+
+    // --- 类型 + 站点 叠加 ---
+    const siteSelect = document.querySelector("#siteFilter");
+    check("站点下拉已归纳出选项", siteSelect.options.length > 1, true);
+    siteSelect.value = "weibo";
+    siteSelect.dispatchEvent(new Event("change"));
+    await settled(0);
+    check("分享图 + 微博 叠加后为 0 条", grid.querySelectorAll(".card").length, 0);
+    check("无结果时显示空状态", document.querySelector("#emptyState").hidden, false);
+
+    // 复位筛选
+    siteSelect.value = "";
+    siteSelect.dispatchEvent(new Event("change"));
+    [...document.querySelectorAll("#kindChips .chip")].find((c) => c.dataset.kind === "").click();
+    await settled(0);
+    check("复位后恢复 5 条", grid.querySelectorAll(".card").length, 5);
+
+    // --- 大图预览 ---
+    grid.querySelector('.card[data-id="h1"]').click();
+    await wait(200);
+    const lightbox = document.querySelector("#lightbox");
+    check("点击卡片打开预览", lightbox.hidden, false);
+    check("预览标题正确", document.querySelector("#lightboxTitle").textContent, "分享图 甲");
+    const actionLabels = [...document.querySelectorAll("#lightboxActions button")].map((b) => b.textContent);
+    check("分享图有复制/下载/补存/重生成动作", ["复制图片", "下载", "补存 Eagle", "用当前样式重新生成"].every((l) => actionLabels.includes(l)), true);
+    check("有删除动作", actionLabels.includes("删除记录"), true);
+
+    // Esc 关闭
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(150);
+    check("Esc 关闭预览", lightbox.hidden, true);
+
+    // --- 非分享图记录：不应出现复制/下载 ---
+    grid.querySelector('.card[data-id="h2"]').click();
+    await wait(200);
+    const labels2 = [...document.querySelectorAll("#lightboxActions button")].map((b) => b.textContent);
+    check("仅缩略图的记录无“复制图片”", labels2.includes("复制图片"), false);
+    check("有 eagleItemIds 时提供在 Eagle 中打开", labels2.includes("在 Eagle 中打开"), true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(150);
+
+    // --- 批量选择与删除 ---
+    document.querySelector("#selectModeButton").click();
+    await wait(150);
+    check("进入批量模式后复选框可见", grid.querySelector(".card-check").hidden, false);
+    document.querySelector("#bulkSelectAll").click();
+    await wait(200);
+    check("全选后计数为 5", document.querySelector("#bulkCount").textContent.includes("5"), true);
+    document.querySelector("#bulkDelete").click();
+    await wait(800);
+    check("批量删除后列表为空", grid.querySelectorAll(".card").length, 0);
+    check("批量删除后 stats 归零", (await History.stats()).count, 0);
+
+    await History.clearAll();
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分享图二维码测试（plan 017）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 380px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  #scanArea { margin-top: 24px; padding: 16px; background: #fff; border-radius: 10px; }
+  #scanArea canvas { image-rendering: pixelated; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">分享图二维码（plan 017）</h1>
+<div class="row">
+  <div id="cards"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<div id="scanArea">
+  <h2 style="font-size:14px;margin:0 0 8px">请用手机扫描下面三个码验证（自动化无法替代这一步）</h2>
+  <p style="font-size:12.5px;color:#555;margin:0 0 12px">扫描结果应分别是：短链接、真实 X 推文链接、含中文的链接。</p>
+  <div id="scanCodes" class="row"></div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  import { encodeQr } from "../qrcode.js";
+
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const REAL_URL = "https://x.com/SSSS_CRYPTOMAN/status/2083853836041744655";
+  // 正文必须足够长：卡片太矮会触发 canvasHeight 的 Math.max(620, …) 下限，
+  // 把开关前后的高度差截断，导致"高度未变"的假阴性（016 踩过同一个坑）。
+  const card = {
+    statusId: "2083853836041744655", authorName: "测试作者", handle: "@tester", verified: false,
+    text: "二维码布局测试。这段正文需要足够长，以便卡片自然高度超过 620px 的画布下限，"
+      + "否则开启与关闭二维码的高度差会被下限截断，测出的差值恒为 0，产生假阴性。"
+      + "再补一行确保换行到第三行以上，让页脚高度变化能真实反映在整图高度上。",
+    website: REAL_URL, datetime: new Date().toISOString()
+  };
+
+  async function pixels(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const canvas = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return { ctx, w: img.naturalWidth, h: img.naturalHeight, dataUrl };
+  }
+  function addFigure(caption, dataUrl) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+
+    // --- 关闭态（默认）---
+    await EagleSettings.update({ showShareQrCode: false, shareExportScale: 1, shareFormat: "png", shareTheme: "light", shareBackground: "gradient" });
+    const off = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    check("默认关闭时能正常生成", off?.ok, true);
+    const offPix = await pixels(off.dataUrl);
+    addFigure("二维码关闭（默认）", off.dataUrl);
+
+    // --- 开启态 ---
+    await EagleSettings.update({ showShareQrCode: true });
+    const on = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    check("开启后能正常生成", on?.ok, true);
+    const onPix = await pixels(on.dataUrl);
+    addFigure("二维码开启", on.dataUrl);
+
+    check("开启后卡片变高（页脚 142→178）", onPix.h - offPix.h, 36);
+    check("宽度不变", onPix.w, offPix.w);
+
+    // --- 页脚几何：二维码必须待在页脚里，且与水印共用一条中轴线 ---
+    // 1.29.0 之前二维码按文字基线摆（中心比水印低 30px），底边还越过页脚
+    // 挤进卡片内边距——就是用户看到的"加了二维码排版乱了"。
+    // 页脚带上下各 20px 内边距；本测试的卡片没有互动数据，左列是两行（60px），
+    // 所以页脚带高度由二维码决定，为 96px。
+    const CONTENT_X = 108, CONTENT_W = 864, QR_SIZE = 96, QR_MARGIN = 20;
+    const qrX = CONTENT_X + CONTENT_W - QR_SIZE;
+    const px = (p, x, y) => p.ctx.getImageData(x, y, 1, 1).data;
+    const lum = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+
+    // 用**暗模块的包围盒**定位二维码，而不是找分隔线或白底板：卡片底色本身就是
+    // 白的，白底板在垂直方向与卡片连成一片；从底部找分隔线又会先撞上卡片下边缘。
+    // 暗模块只可能属于二维码，是这一带唯一可靠的锚点。
+    // 从**图片底部往上**找连续的暗色带：正文也会在这个 x 区间留下深色文字像素，
+    // 直接从中间往下扫会把正文一起圈进来（首次写这条断言时就踩了）。
+    // 二维码的定位图形与定时图形保证几乎每行都有暗模块，容许 8px 的行间空隙。
+    const darkInRow = (y) => {
+      for (let x = qrX; x < qrX + QR_SIZE; x += 1) {
+        if (lum(px(onPix, x, y)) < 60) return true;
+      }
+      return false;
+    };
+    let darkTop = -1, darkBottom = -1, gap = 0;
+    for (let y = onPix.h - 1; y > onPix.h / 2; y -= 1) {
+      if (darkInRow(y)) {
+        if (darkBottom < 0) darkBottom = y;
+        darkTop = y;
+        gap = 0;
+      } else if (darkBottom >= 0) {
+        gap += 1;
+        if (gap > 8) break;
+      }
+    }
+    // v4（33×33）+ 4 模块静区 → 每模块 96/41 ≈ 2.34px，暗模块区高 33×2.34 ≈ 77。
+    const moduleSize = QR_SIZE / (encodeQr(REAL_URL).size + 8);
+    const expectedDarkSpan = Math.round(encodeQr(REAL_URL).size * moduleSize);
+    check(
+      "定位到二维码暗模块区（高度符合模块尺寸换算）",
+      Math.abs((darkBottom - darkTop + 1) - expectedDarkSpan) <= 3,
+      true
+    );
+    // 静区宽度换算回底板上下沿。
+    const quietPx = moduleSize * 4;
+    const plateTop = darkTop - quietPx;
+    const plateBottom = darkBottom + quietPx;
+
+    // 水印块（图标 + 文字）就在二维码左侧，这一带 x 区间没有别的内容。
+    // ⚠️ 扫描窗口**绝不能从二维码位置推出来**。第一版用 [plateTop, plateBottom]，
+    // 结果二维码往上挪 20px 时窗口跟着挪，水印被窗口边界夹住，断言照样 PASS——
+    // 反证时才发现它是空转的。窗口必须独立于被测对象，这里按卡片几何硬算：
+    //   页脚带底边 = 图高 − cardPadding(60) − outer(48)
+    //   页脚带顶边 = 底边 − 带高(96)，分隔线再往上 footerPad(20)
+    // 取 [图高−200, 图高−100]：稳稳夹在分隔线下方与卡片下边距上方。
+    const markWindowTop = onPix.h - 200;
+    const markWindowBottom = onPix.h - 100;
+    const surface = px(onPix, CONTENT_X + 400, onPix.h - 240);
+    const isSurface = (d) => Math.abs(d[0] - surface[0]) < 14
+      && Math.abs(d[1] - surface[1]) < 14 && Math.abs(d[2] - surface[2]) < 14;
+    let markTop = -1, markBottom = -1;
+    for (let y = markWindowTop; y < markWindowBottom; y += 1) {
+      let hit = false;
+      for (let x = qrX - 200; x < qrX - 20 && !hit; x += 2) {
+        if (!isSurface(px(onPix, x, y))) hit = true;
+      }
+      if (hit) { if (markTop < 0) markTop = y; markBottom = y; }
+    }
+    check("水印与二维码底边对齐（误差 ≤ 4px）",
+      markBottom > 0 && Math.abs(markBottom - plateBottom) <= 4, true);
+
+    // 二维码下方必须还剩 28px 页脚留白 + 卡片内边距。
+    // 1.28.0 的 footerHeight 比二维码实际占位少 18px，这里会明显偏小。
+    check("二维码底边到图片底边留有足够空间", onPix.h - plateBottom >= QR_MARGIN + 30, true);
+
+    // --- 二维码区域像素检查 ---
+    // 几何：contentX=108, contentWidth=864 → qrX = 108+864-128 = 844；宽高 128。
+    // qrY 在页脚内，用"从底部往上找浅色方块"的方式定位更稳妥。
+    const qrRight = 844 + 128;
+    // 在右下角区域统计近黑与近白像素：二维码应同时有大量两者
+    let dark = 0, light = 0;
+    const sampleTop = onPix.h - 200;
+    for (let y = sampleTop; y < onPix.h - 40; y += 2) {
+      for (let x = 844; x < qrRight; x += 2) {
+        const [r, g, b] = onPix.ctx.getImageData(x, y, 1, 1).data;
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (lum < 60) dark += 1; else if (lum > 230) light += 1;
+      }
+    }
+    check("二维码区域同时存在深色模块与浅色静区", dark > 200 && light > 200, true);
+
+    // 关闭态同一区域应几乎没有深色模块（只有背景/水印文字）
+    let darkOff = 0;
+    for (let y = offPix.h - 200; y < offPix.h - 40; y += 2) {
+      for (let x = 844; x < qrRight; x += 2) {
+        const [r, g, b] = offPix.ctx.getImageData(x, y, 1, 1).data;
+        if (0.2126 * r + 0.7152 * g + 0.0722 * b < 60) darkOff += 1;
+      }
+    }
+    check("关闭时该区域深色像素远少于开启时", darkOff * 4 < dark, true);
+
+    // --- 深色主题下二维码仍为浅底（有意不反色）---
+    await EagleSettings.update({ shareTheme: "dark" });
+    const darkTheme = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    const darkPix = await pixels(darkTheme.dataUrl);
+    addFigure("深色主题 + 二维码", darkTheme.dataUrl);
+    let lightInDark = 0;
+    for (let y = darkPix.h - 200; y < darkPix.h - 40; y += 2) {
+      for (let x = 844; x < qrRight; x += 2) {
+        const [r, g, b] = darkPix.ctx.getImageData(x, y, 1, 1).data;
+        if (0.2126 * r + 0.7152 * g + 0.0722 * b > 230) lightInDark += 1;
+      }
+    }
+    check("深色主题下二维码仍有大面积浅底（未反色）", lightInDark > 200, true);
+    await EagleSettings.update({ shareTheme: "light" });
+
+    // --- 非 http(s) 链接不绘制二维码，且不留空白 ---
+    const noUrl = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: { ...card, website: "" } });
+    const noUrlPix = await pixels(noUrl.dataUrl);
+    check("website 为空时按不显示计算高度", noUrlPix.h, offPix.h);
+
+    // --- overrides：弹窗「编辑外观」按次覆盖设置，不经过 storage ---
+    // 设置里此刻是"开启二维码"，用 overrides 关掉应立刻按关闭态排版。
+    await EagleSettings.update({ showShareQrCode: true });
+    const ovOff = await dispatch({
+      type: "RENDER_TWEET_SHARE_CARD", card, overrides: { showShareQrCode: false }
+    });
+    const ovOffPix = await pixels(ovOff.dataUrl);
+    check("overrides 能关掉二维码", ovOffPix.h, offPix.h);
+    check("overrides 不写回设置", EagleSettings.get().showShareQrCode, true);
+
+    const ovWebp = await dispatch({
+      type: "RENDER_TWEET_SHARE_CARD", card, overrides: { shareFormat: "webp" }
+    });
+    check("overrides 能改输出格式", ovWebp?.mimeType, "image/webp");
+
+    // 白名单之外的键、越界的值一律忽略——内容脚本传来的数据不可信。
+    const ovBad = await dispatch({
+      type: "RENDER_TWEET_SHARE_CARD",
+      card,
+      overrides: { shareTheme: "neon", eaglePort: 1, showShareQrCode: false }
+    });
+    const ovBadPix = await pixels(ovBad.dataUrl);
+    const corner = ovBadPix.ctx.getImageData(4, 4, 1, 1).data;
+    check("越界枚举值被忽略（仍是浅色主题）", corner[0] > 180, true);
+    check("白名单外的键被忽略", EagleSettings.get().eaglePort !== 1, true);
+    await EagleSettings.update({ showShareQrCode: false });
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+
+    // --- 供手机扫描的大尺寸码 ---
+    const scanTargets = [
+      ["短链接", "https://x.com/a/status/1"],
+      ["真实 X 推文链接", REAL_URL],
+      ["含中文", "https://example.com/文章?id=测试"]
+    ];
+    for (const [label, text] of scanTargets) {
+      const qr = encodeQr(text);
+      const scale = 8, quiet = 4;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = (qr.size + quiet * 2) * scale;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#000";
+      for (let r = 0; r < qr.size; r += 1) {
+        for (let c = 0; c < qr.size; c += 1) {
+          if (qr.modules[r * qr.size + c]) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+        }
+      }
+      const fig = document.createElement("figure");
+      const cap = document.createElement("figcaption");
+      cap.textContent = `${label}（v${qr.version} mask${qr.mask}）\n${text}`;
+      cap.style.whiteSpace = "pre-wrap";
+      fig.append(cap, canvas);
+      document.querySelector("#scanCodes").append(fig);
+    }
+
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>EagleDrop 分享图渲染测试（plan 013 验证用）</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  figure { margin: 0; background: #fff; padding: 12px; border-radius: 12px; }
+  figcaption { font-size: 13px; color: #444; margin-bottom: 8px; white-space: pre-line; }
+  img { max-width: 420px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.5 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; margin-top: 16px; max-width: 900px; }
+</style>
+</head>
+<body>
+<h1>分享图渲染测试（plan 013）</h1>
+<p>本页通过挂接 <code>chrome.runtime.onMessage</code> 的真实监听器直接调用 <code>background.js</code> 的
+<code>renderTweetShareCard</code>（不复制/重写渲染逻辑），验证 013 的修复项：X logo、认证徽章、日文字形、引用卡基线。</p>
+<div class="row" id="cards"></div>
+<div id="log">运行中…</div>
+<script>
+  const listeners = [];
+  let stitchRuleCalls = [];
+  globalThis.chrome = {
+    runtime: {
+      id: "mock-ext-id",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      sendMessage: async () => ({})
+    },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      // 钉在 1×：下面的几何断言按 1080 宽写。默认 2× 由 share-card-output.html 断言（plan 028）。
+      sync: { get: async () => ({ preferences: { schemaVersion: 7, shareExportScale: 1 } }), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: {
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [],
+      sendMessage: async () => ({}),
+      create: async () => ({ id: 1 }),
+      remove: async () => {},
+      get: async () => ({ status: "complete" })
+    },
+    declarativeNetRequest: { updateSessionRules: async (args) => { stitchRuleCalls.push(args); } },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) {
+        const maybeAsync = fn(message, {}, (response) => resolve(response));
+        if (maybeAsync === true) handled = true;
+      }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const cardsEl = document.querySelector("#cards");
+  const lines = [];
+  function say(text) { lines.push(text); log.textContent = lines.join("\n"); }
+  let failures = 0;
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}`
+      + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`));
+  }
+
+  function addFigure(caption, dataUrl) {
+    const figure = document.createElement("figure");
+    const figcaption = document.createElement("figcaption");
+    figcaption.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    figure.append(figcaption, img);
+    cardsEl.append(figure);
+  }
+
+  const verifiedBadgePath = "M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81C14.67 2.63 13.43 1.75 12 1.75s-2.67.88-3.34 2.19c-1.39-.46-2.9-.2-3.91.81s-1.27 2.52-.81 3.91c-1.31.67-2.19 1.91-2.19 3.34s.88 2.67 2.19 3.34c-.46 1.39-.2 2.9.81 3.91s2.52 1.27 3.91.81c.67 1.31 1.91 2.19 3.34 2.19s2.67-.88 3.34-2.19c1.39.46 2.9.2 3.91-.81s1.27-2.52.81-3.91c1.31-.67 2.19-1.91 2.19-3.34zm-11.71 4.2L6.8 12.46l1.41-1.42 2.26 2.26 4.8-5.23 1.47 1.36-6.2 6.77z";
+
+  async function run() {
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 1) 基础中文卡片 + 认证徽章（读页面路径的模拟场景）+ 统计
+    const zh = await dispatch({
+      type: "RENDER_TWEET_SHARE_CARD",
+      card: {
+        authorName: "测试用户",
+        handle: "@test_zh",
+        verified: true,
+        verifiedBadge: { path: verifiedBadgePath, color: "rgb(29, 155, 240)" },
+        text: "在家运行AI的人中，9成都是为了色情目的。",
+        website: "https://x.com/test_zh/status/2083853836041744655",
+        datetime: new Date("2026-08-02T17:54:00+08:00").toISOString(),
+        metrics: { replies: "28", reposts: "330", likes: "3007", views: "93万" }
+      }
+    });
+    say("中文卡片: " + JSON.stringify({ ok: zh?.ok, width: zh?.width, height: zh?.height, error: zh?.error }));
+    check("中文卡片能正常渲染", zh?.ok, true);
+    check("中文卡片宽度为 1080", zh?.width, 1080);
+    check("中文卡片高度合理（未坍缩、未失控）", zh?.height >= 400 && zh?.height <= 3000, true);
+    if (zh?.dataUrl) addFigure("中文 + 认证徽章 + 统计（应为扇贝形徽章、实心 X logo）", zh.dataUrl);
+
+    // 2) 日文原文卡片（验证字体栈不再用中文字形绘制假名/汉字）
+    const ja = await dispatch({
+      type: "RENDER_TWEET_SHARE_CARD",
+      card: {
+        authorName: "吉田製作所",
+        handle: "@netatank",
+        verified: false,
+        text: "家里有好多莫名其妙的势力想在家运行AI，但怎么想都觉得给ChatGPT付费订阅更便宜性能也更好吧はは。直接引用日本語のかな文字とカタカナのテストです。今日は良い天気ですね。",
+        website: "https://x.com/netatank/status/2079816102931214754",
+        datetime: new Date("2026-08-02T14:08:00+08:00").toISOString()
+      }
+    });
+    say("日文卡片: " + JSON.stringify({ ok: ja?.ok, width: ja?.width, height: ja?.height, error: ja?.error }));
+    check("日文卡片能正常渲染", ja?.ok, true);
+    check("日文卡片宽度为 1080", ja?.width, 1080);
+    check("日文卡片高度合理（未坍缩、未失控）", ja?.height >= 400 && ja?.height <= 3000, true);
+    if (ja?.dataUrl) addFigure("日文原文（假名/汉字不应使用中文字形）", ja.dataUrl);
+
+    // 3) 带引用推文的卡片，检查引用卡内 handle 与日期基线是否对齐
+    const quoted = await dispatch({
+      type: "RENDER_TWEET_SHARE_CARD",
+      card: {
+        authorName: "外层作者",
+        handle: "@outer",
+        verified: true,
+        verifiedBadge: { path: verifiedBadgePath, color: "rgb(29, 155, 240)" },
+        text: "这是外层推文，带一条引用。",
+        website: "https://x.com/outer/status/1",
+        datetime: new Date().toISOString(),
+        quotedTweet: {
+          authorName: "被引用作者",
+          handle: "@quoted_someone_long_handle",
+          verified: true,
+          verifiedBadge: { path: verifiedBadgePath, color: "rgb(29, 155, 240)" },
+          text: "这是被引用的推文正文，用来检查 handle 与日期的基线对齐。",
+          datetime: new Date("2026-07-01T09:00:00+08:00").toISOString(),
+          website: "https://x.com/quoted_someone_long_handle/status/2"
+        }
+      }
+    });
+    say("引用卡片: " + JSON.stringify({ ok: quoted?.ok, width: quoted?.width, height: quoted?.height, error: quoted?.error }));
+    check("引用卡片能正常渲染", quoted?.ok, true);
+    check("引用卡片宽度为 1080", quoted?.width, 1080);
+    check("引用卡片高度合理（未坍缩、未失控）", quoted?.height >= 400 && quoted?.height <= 3000, true);
+    if (quoted?.dataUrl) addFigure("引用推文（检查 @handle 与日期是否同一基线）", quoted.dataUrl);
+
+    // 带引用的卡片必然比不带的高——引用卡是实打实的一块内容。
+    check("引用推文确实增加了卡片高度", quoted.height > zh.height, true);
+
+    say("\n以下四项只能肉眼看，自动化替代不了：");
+    say("1. 三张图右上角应均为实心 X logo（矢量绘制，不依赖字体回退）。");
+    say("2. verified=true 的头像旁应为扇贝形徽章而非正圆。");
+    say("3. 日文卡片中的假名与汉字字形应与中文卡片存在可辨差异（字体栈已按内容切换）。");
+    say("4. 引用卡片内 @handle 与右侧日期文字应在同一水平基线上。");
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error));
+    say("=== 1 项失败 ===");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

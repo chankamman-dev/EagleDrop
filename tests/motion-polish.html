@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>动效打磨回归（plan 002/003/004/005/007）</title>
+<!-- plan 009：content.css 已拆分，顺序必须与 manifest 一致 -->
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-confirm.css">
+<link rel="stylesheet" href="../content-popover.css">
+<link rel="stylesheet" href="../content-buttons.css">
+<link rel="stylesheet" href="../content-share.css">
+<link rel="stylesheet" href="../content-sites.css">
+<link rel="stylesheet" href="../content-queue.css">
+<link rel="stylesheet" href="../content-collector.css">
+<link rel="stylesheet" href="../content-motion.css">
+<script>
+  // settings.js / shared.js 一加载就读 chrome.storage，没有桩会直接抛、整页停在半路。
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, sendMessage: async () => ({}),
+      onMessage: { addListener: () => {} } },
+    storage: {
+      sync: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  /* 真面板是 position: fixed 的，测试里不需要它盖住日志。 */
+  .eagle-collector-panel { position: static !important; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">动效打磨回归</h1>
+<div id="stage" style="height:0;overflow:hidden"></div>
+<div id="log">运行中…</div>
+
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  // ---------- 造一份最小的采集面板 DOM ----------
+  // 变量（--collector-ease-out 等）挂在 .eagle-collector-panel 上，靠继承下发，
+  // 所以被测元素必须真的放进面板里，不能孤零零地建。
+  const stage = document.querySelector("#stage");
+  stage.innerHTML = `
+    <div class="eagle-collector-panel">
+      <button class="eagle-collector-close"></button>
+      <button class="eagle-collector-chip"></button>
+      <button class="eagle-collector-refresh"></button>
+      <button class="eagle-collector-view"></button>
+      <button class="eagle-collector-toggle"></button>
+      <button class="eagle-collector-step"></button>
+      <button class="eagle-collector-segment-button"></button>
+      <button class="eagle-collector-save"></button>
+      <div class="eagle-collector-list">
+        <label class="eagle-collector-item">
+          <span class="eagle-collector-tick"></span>
+          <span class="eagle-collector-thumb"><img alt=""></span>
+          <button class="eagle-collector-zoom"></button>
+        </label>
+      </div>
+    </div>
+    <div class="eagle-collector-lightbox">
+      <button class="eagle-collector-lightbox-nav"></button>
+      <button class="eagle-collector-lightbox-close"></button>
+      <button class="eagle-collector-lightbox-source"></button>
+    </div>
+    <div class="eagle-popover-menu"><button class="eagle-popover-item"></button></div>
+  `;
+  const css = (sel, prop) => getComputedStyle(stage.querySelector(sel)).getPropertyValue(prop).trim();
+
+  // ---------- plan 003：高频交互不该有超冲，也不该慢 ----------
+  // 超冲曲线的第四个参数 > 1，计算值里会原样出现 "1.5)" / "1.35)" / "1.08)"。
+  const overshoot = (value) => /,\s*1\.(0[4-9]|[1-9]\d?)\s*\)/.test(value);
+
+  const tickAfter = getComputedStyle(stage.querySelector(".eagle-collector-tick"), "::after")
+    .getPropertyValue("transition");
+  say(`勾号 ::after transition = ${tickAfter}`);
+  check("勾号过渡不再带超冲", overshoot(tickAfter), false);
+  check("勾号过渡时长收到 140ms", /transform\s+0\.14s|0\.14s\s+cubic/.test(tickAfter), true);
+
+  const thumbImg = css(".eagle-collector-thumb img", "transition");
+  say(`缩略图 transition = ${thumbImg}`);
+  check("缩略图 hover 放大不再是 420ms", /0\.42s/.test(thumbImg), false);
+  check("缩略图 hover 放大收到 160ms", /0\.16s/.test(thumbImg), true);
+
+  const item = css(".eagle-collector-item", "transition");
+  check("列表卡片过渡不再带超冲", overshoot(item), false);
+
+  const zoom = css(".eagle-collector-zoom", "transition");
+  check("放大按钮过渡不再带超冲", overshoot(zoom), false);
+
+  // ---------- plan 002：按压反馈 ----------
+  // :active 无法用脚本触发，改为直接查样式表里的规则是否存在。
+  // 这比 getComputedStyle 更贴近"规则写没写"这件事本身。
+  const allRules = [];
+  const walk = (rules) => {
+    for (const rule of rules) {
+      allRules.push(rule);
+      if (rule.cssRules) walk(rule.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try { walk(sheet.cssRules); } catch (_e) { /* 跨域样式表读不到，本测试用的是同源 */ }
+  }
+  const activeRules = allRules.filter((r) => r.selectorText && r.selectorText.includes(":active"));
+  const hasPress = (sel) => activeRules.some((r) =>
+    r.selectorText.split(",").some((one) => one.trim().startsWith(sel + ":active"))
+    && /scale\(/.test(r.style.transform || ""));
+
+  const PRESSABLE = [
+    ".eagle-collector-chip", ".eagle-collector-refresh", ".eagle-collector-view",
+    ".eagle-collector-toggle", ".eagle-collector-zoom", ".eagle-collector-step",
+    ".eagle-collector-segment-button", ".eagle-collector-close",
+    ".eagle-collector-lightbox-nav", ".eagle-collector-lightbox-close",
+    ".eagle-collector-lightbox-source", ".eagle-popover-item"
+  ];
+  const missing = PRESSABLE.filter((sel) => !hasPress(sel));
+  say(`可按压元素 ${PRESSABLE.length} 个，缺按压反馈 ${missing.length} 个`);
+  check("每个可按压元素都有 :active 缩放", missing, []);
+
+  // 有了 :active 缩放，还得有 transform 过渡，否则按下与回弹是跳变——比没有反馈更廉价。
+  const noTransform = PRESSABLE
+    .filter((sel) => stage.querySelector(sel))
+    .filter((sel) => !/transform/.test(css(sel, "transition-property")));
+  check("按压元素的 transition 都包含 transform", noTransform, []);
+
+  // ---------- plan 002：指针门控 ----------
+  const mediaRules = allRules.filter((r) => r.media);
+  const hoverGate = mediaRules.find((r) => /hover:\s*hover/.test(r.conditionText || r.media.mediaText));
+  const coarseGate = mediaRules.find((r) => /hover:\s*none|pointer:\s*coarse/.test(r.conditionText || r.media.mediaText));
+  check("存在 (hover: hover) 门控块", Boolean(hoverGate), true);
+  check("存在粗指针兜底块", Boolean(coarseGate), true);
+
+  const gated = hoverGate ? Array.from(hoverGate.cssRules).map((r) => r.selectorText).join(" | ") : "";
+  say(`门控内的规则：${gated}`);
+  // 触屏点击会触发 hover 并卡住，位移类动效会一直挂在那儿。
+  check("卡片抬升已进门控", /\.eagle-collector-item:hover\s*$|\.eagle-collector-item:hover\b/.test(gated), true);
+  check("缩略图放大已进门控", /thumb img/.test(gated), true);
+  check("放大按钮的 hover 显形已进门控", /:hover \.eagle-collector-zoom/.test(gated), true);
+
+  // 最要紧的一条：放大按钮默认 opacity: 0，只在 hover 时出现，
+  // 触屏用户此前**完全无法触达**大图预览。
+  const coarseSelectors = coarseGate ? Array.from(coarseGate.cssRules).map((r) => r.selectorText).join(" | ") : "";
+  check("粗指针下放大按钮常驻", /\.eagle-collector-zoom/.test(coarseSelectors), true);
+
+  // :focus-visible 必须留在门控**外面**——键盘可达性与指针类型无关。
+  const focusOutside = allRules.some((r) =>
+    r.selectorText && r.selectorText.includes(".eagle-collector-zoom:focus-visible") && !r.parentRule);
+  check("放大按钮的 :focus-visible 留在门控之外", focusOutside, true);
+
+  // ---------- plan 004：退场与弹出方向 ----------
+  // 采集面板此前 opacity 180ms 就归零、transform 却要 440ms，用户只看到原地淡出。
+  // 进场 transition 写在 .is-open 上、退场写在基态上，两个方向才能有不同时长。
+  const panelRule = allRules.find((r) => r.selectorText === ".eagle-collector-panel");
+  const openRule = allRules.find((r) => r.selectorText === ".eagle-collector-panel.is-open");
+  say(`面板基态（退场） transition = ${panelRule?.style.transition}`);
+  say(`面板 .is-open（进场） transition = ${openRule?.style.transition}`);
+  check("退场 transition 写在基态上且短于进场", /transform 260ms/.test(panelRule?.style.transition || ""), true);
+  check("进场 transition 写在 .is-open 上", /transform 440ms/.test(openRule?.style.transition || ""), true);
+  check("透明度延后起步，让滑出看得见", /opacity 200ms ease 60ms/.test(panelRule?.style.transition || ""), true);
+
+  const menuRule = allRules.find((r) => r.selectorText === ".eagle-popover-menu");
+  // 简写里含 var() 时，CSSOM 的 style.animation 会序列化成空串（长手属性变成
+  // "guaranteed-invalid"），只能读原始 cssText。
+  check("弹出菜单时长落进 150–250ms 预算",
+    /animation:[^;]*200ms/.test(menuRule?.cssText || ""), true);
+  const upRule = allRules.find((r) => r.selectorText === '.eagle-popover-menu[data-eagle-placement="up"]');
+  check("向上弹出有独立动画", upRule?.style.animationName, "eagle-menu-in-up");
+  const keyframeNames = allRules.filter((r) => r.type === CSSRule.KEYFRAMES_RULE).map((r) => r.name);
+  check("eagle-menu-in-up 关键帧存在", keyframeNames.includes("eagle-menu-in-up"), true);
+  // 精简动效那几条规则按关键帧名匹配，原名不能动。
+  check("原关键帧名未被改动", keyframeNames.includes("eagle-menu-in"), true);
+
+  // 真的把菜单挤到视口底部，看它会不会翻上去、翻上去后方向对不对。
+  const trigger = document.createElement("button");
+  trigger.style.cssText = "position:fixed;right:20px;bottom:4px;width:40px;height:24px";
+  document.body.append(trigger);
+  await EagleSettings?.ready;
+  globalThis.EagleShared.openMenu(trigger, [
+    { id: "a", label: "选项一" }, { id: "b", label: "选项二" },
+    { id: "c", label: "选项三" }, { id: "d", label: "选项四" }
+  ]);
+  const menu = document.querySelector(".eagle-popover-menu");
+  check("菜单已弹出", Boolean(menu), true);
+  say(`placement = ${menu?.dataset.eaglePlacement} · transform-origin = ${menu?.style.transformOrigin}`);
+  check("贴着视口底部时菜单翻到上方", menu?.dataset.eaglePlacement, "up");
+  // 原点写死 top right 时，向上弹出的菜单看起来像从触发器背后冒出来。
+  // 浏览器会把 transform-origin 规范化成"水平 垂直"的顺序：写进去 "bottom right"，
+  // 读出来是 "right bottom"。比较前先归一，别指望字符串原样返回。
+  const originKeys = (v) => String(v || "").split(" ").filter(Boolean).sort().join(" ");
+  check("原点跟随实际落点", originKeys(menu?.style.transformOrigin), originKeys("bottom right"));
+  globalThis.EagleShared.closeMenus();
+
+  // ---------- plan 005：队列条目不再动画 layout 属性 ----------
+  // grid-template-rows 没有等价替代（保留），但 margin-bottom 完全可以躲开：
+  // 间距交给 cell 的子元素，cell 本身是 0fr 裁剪容器，子元素 margin 会被一同裁掉。
+  const cellRule = allRules.find((r) => r.selectorText === ".eagle-media-queue-cell");
+  say(`队列条目 transition = ${cellRule?.style.transition}`);
+  check("条目过渡里没有 margin", /margin/.test(cellRule?.style.transition || ""), false);
+  check("条目自身不再带 margin-bottom", (cellRule?.style.marginBottom || ""), "");
+  const innerRule = allRules.find((r) => r.selectorText === ".eagle-media-queue-cell > *");
+  check("间距下放到内层", innerRule?.style.marginBottom, "8px");
+  const leavingRule = allRules.find((r) =>
+    (r.selectorText || "").includes(".eagle-media-queue-cell.is-entering"));
+  check("进出场态也不再改 margin", (leavingRule?.style.marginBottom || ""), "");
+  const queueListRule = allRules.find((r) => r.selectorText === ".eagle-media-queue-list");
+  // gap 若不为 0，条目高度归零后仍占位，会留下一条缝；而把 gap 也做成动画等于又引入 layout 属性。
+  check("列表 gap 为 0", queueListRule?.style.gap, "0px");
+
+  // ---------- plan 007：缺失的状态反馈 ----------
+  const progressRule = allRules.find((r) => r.selectorText === ".eagle-collector-save::before");
+  check("保存按钮有进度层伪元素", Boolean(progressRule), true);
+  check("进度层用 clip-path 推进（不触发 layout）", /inset\(/.test(progressRule?.style.clipPath || ""), true);
+  const savingRule = allRules.find((r) => r.selectorText === ".eagle-collector-save.is-saving::before");
+  check("进度绑定到真实百分比变量", /--collector-progress/.test(savingRule?.style.clipPath || ""), true);
+  check("按钮已裁剪溢出", css(".eagle-collector-save", "overflow"), "hidden");
+
+  const detailRule = allRules.find((r) => r.selectorText === ".eagle-collector-detail");
+  check("体积文字有淡入过渡", /opacity/.test(detailRule?.style.transition || ""), true);
+  const freshRule = allRules.find((r) => r.selectorText === ".eagle-collector-detail.is-fresh");
+  check("淡入起点为透明", freshRule?.style.opacity, "0");
+
+  const swapRule = allRules.find((r) => r.selectorText === ".eagle-collector-list.is-swapping");
+  check("筛选切换有交叉淡化", swapRule?.style.opacity, "0");
+
+  // ---------- plan 026：精简动效的覆盖面与触发时机 ----------
+  // 时机：属性必须由 shared.js 在设置就绪时写，而不是等队列渲染。
+  // 本页**从未渲染过队列**（queue-ui.js 根本没加载），属性若还在，就只能来自 shared.js。
+  await EagleSettings.ready;
+  await Promise.resolve();
+  check("设置就绪后 data-eagle-motion 已写入（不依赖队列渲染）",
+    document.documentElement.dataset.eagleMotion, "full");
+
+  // 覆盖面：四个组件在 reduced 下都必须静止。
+  // 灯箱与分享弹窗是 body 级元素，改造前 [data-motion] 与 :root 那批规则都选不到它们。
+  //
+  // 这里现搭一份 DOM 而不是复用上面那份：shared.js 加载时会清掉游离的
+  // `.eagle-popover-menu`（closeMenus 的兜底），上面那个弹出菜单到这一步已经不在了。
+  const motionStage = document.createElement("div");
+  motionStage.style.cssText = "height:0;overflow:hidden";
+  motionStage.innerHTML = `
+    <div class="tweet-eagle-button"><svg></svg></div>
+    <div class="eagle-popover-menu"><button class="eagle-popover-item"></button></div>
+    <div class="eagle-collector-lightbox">
+      <button class="eagle-collector-lightbox-close"></button>
+    </div>
+    <div class="eagle-share-overlay">
+      <div class="eagle-share-panel"><button class="eagle-share-action"></button></div>
+    </div>
+  `;
+  document.body.append(motionStage);
+
+  // 只列静止态就能量出动效的元素。灯箱容器与分享弹窗里的按钮在静止态没有过渡
+  // （它们的动效挂在 .is-open / hover 上），列进来只会得到"本来就是 0s"的假通过。
+  // 这三个已经把两条选择器都覆盖到了：灯箱走后代 `*`，分享弹窗走自身与后代各一条。
+  const REDUCED_TARGETS = [
+    [".eagle-collector-lightbox-close", "灯箱内的按钮（后代规则）"],
+    [".eagle-share-overlay", "分享图预览弹窗（自身规则）"],
+    [".eagle-share-panel", "分享弹窗内的面板（后代规则）"]
+  ];
+  // 校验整个值：只判断"含 0s"会被 "0.16s, 0s" 这类多段过渡蒙混过去。
+  const moves = (sel) => {
+    const style = getComputedStyle(motionStage.querySelector(sel));
+    return style.transitionDuration.split(",").some((v) => v.trim() !== "0s")
+      || style.animationDuration.split(",").some((v) => v.trim() !== "0s");
+  };
+
+  // **先量完整模式**：哪些元素本来就有动效，是后面那条断言不空转的前提。
+  // 静止态量不出动效的元素（比如站点按钮 svg，它的过渡只挂在 hover 上）
+  // 放进来只会得到一条"本来就是 0s"的假通过，所以不列入。
+  document.documentElement.dataset.eagleMotion = "full";
+  const movingInFull = REDUCED_TARGETS.filter(([sel]) => moves(sel)).map(([, name]) => name);
+  check("完整模式下这三个元素都有动效（证明下一条不是空转）",
+    movingInFull.length, REDUCED_TARGETS.length);
+
+  document.documentElement.dataset.eagleMotion = "reduced";
+  const stillMoving = REDUCED_TARGETS.filter(([sel]) => moves(sel)).map(([, name]) => name);
+  check("精简模式下灯箱与分享弹窗全部静止", stillMoving, []);
+
+  // 站点按钮 svg 与弹出菜单项静止态没有过渡（只在 hover / 进场时有），
+  // 量计算样式量不出来。它们由 002/003 建立的那批 :root 规则覆盖，
+  // 这里改为断言规则本身还在——属性的写入点搬家后，这批规则才真正开始生效。
+  const hasReducedRule = (needle) => allRules.some((r) =>
+    (r.selectorText || "").split(",").some((one) =>
+      one.trim().startsWith(':root[data-eagle-motion="reduced"]') && one.includes(needle)));
+  check("站点按钮 svg 仍在精简动效的覆盖范围内", hasReducedRule(".tweet-eagle-button svg"), true);
+  check("保存爆裂仍在精简动效的覆盖范围内", hasReducedRule(".eagle-save-burst"), true);
+
+  say("");
+  say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+  window.__done = true; window.__failures = failures;
+</script>
+</body>
+</html>

@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分享图正文排版测试（字号自适应 · 行数上限 · 互动数据入页脚）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 260px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">分享图正文排版</h1>
+<div class="row">
+  <div id="cards" class="row"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  // 同一个模块 URL，这里拿到的是上面那份已经注册好消息监听的实例，不会重复执行。
+  import { shareBodyType, SHARE_BODY_MAX_HEIGHT } from "../background.js";
+
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const base = {
+    statusId: "9001", authorName: "排版测试", handle: "@layout", verified: false,
+    website: "https://x.com/layout/status/9001", datetime: new Date("2026-08-05T12:00:00+08:00").toISOString()
+  };
+  async function render(overrideCard, overrides) {
+    const r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: { ...base, ...overrideCard }, overrides });
+    if (!r?.ok) throw new Error("渲染失败: " + (r?.error || "无响应"));
+    return r;
+  }
+  async function pixels(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    return { x, w: img.naturalWidth, h: img.naturalHeight };
+  }
+  function addFigure(caption, dataUrl) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+
+  // 正文首行的字面高度：从正文起始处往下找第一段连续的深色行。
+  // 卡片顶边在 y=48，头像行 112 + 28 间距，正文最早从 y≈248 开始（无翻译行时）。
+  function firstBodyLineHeight(p) {
+    const CONTENT_X = 108, CONTENT_W = 864;
+    const darkInRow = (y) => {
+      for (let x = CONTENT_X; x < CONTENT_X + CONTENT_W; x += 1) {
+        const d = p.x.getImageData(x, y, 1, 1).data;
+        if (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2] < 90) return true;
+      }
+      return false;
+    };
+    let top = -1;
+    for (let y = 240; y < p.h - 100; y += 1) {
+      if (darkInRow(y)) { top = y; break; }
+    }
+    if (top < 0) return 0;
+    let bottom = top;
+    let gap = 0;
+    for (let y = top + 1; y < p.h - 100; y += 1) {
+      if (darkInRow(y)) { bottom = y; gap = 0; }
+      // 行内笔画之间不会断超过几像素；断开 6px 以上就是换行了。
+      else if (++gap > 6) break;
+    }
+    return bottom - top + 1;
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      showShareQrCode: false, shareExportScale: 1, shareFormat: "png",
+      shareTheme: "light", shareBackground: "gradient", shareAspect: "auto",
+      showShareMetrics: true, showShareTranslationLabel: true, showShareWatermark: true,
+      shareBodyFontSize: 36
+    });
+
+    // ---- 1. 字号档位表（纯函数，最可靠的一层）----
+    check("字号原样取用设置值", shareBodyType(42).size, 42);
+    check("行高固定为字号的 1.44 倍", shareBodyType(50).lineHeight, 72);
+    check("默认值 36 的行高", shareBodyType(36).lineHeight, 52);
+    check("低于下限夹到 28", shareBodyType(10).size, 28);
+    check("高于上限夹到 52", shareBodyType(999).size, 52);
+    check("字符串数字也接受", shareBodyType("42").size, 42);
+    check("小数四舍五入", shareBodyType(41.6).size, 42);
+    // 非法输入回落到默认字号而不是 NaN——渲染拿到 NaN 会画出空白正文。
+    check("非数字回落到默认 36", shareBodyType("大").size, 36);
+    check("undefined 回落到默认 36", shareBodyType(undefined).size, 36);
+
+    // ---- 2. 端到端：字号跟着设置走，不跟着正文长短走 ----
+    const shortText = "过度设计了吗？";
+    const longText = "这段正文很长，长到过去会被自适应算法压到最小档位。" + "补充说明".repeat(60);
+    const shortCard = await render({ text: shortText });
+    const longCard = await render({ text: longText });
+    addFigure("短推文（标准字号）", shortCard.dataUrl);
+    addFigure("长推文（标准字号）", longCard.dataUrl);
+    const shortLine = firstBodyLineHeight(await pixels(shortCard.dataUrl));
+    const longLine = firstBodyLineHeight(await pixels(longCard.dataUrl));
+    say(`同为 36px 时的首行字高：短 ${shortLine}px，长 ${longLine}px`);
+    // 这条是本次改动的核心：同一设置下，正文长短不再影响字号。
+    // 首行内容不同（汉字与标点的字面高度略有差异），允许 2px 抖动。
+    check("正文长短不再影响字号", Math.abs(shortLine - longLine) <= 2, true);
+
+    // 设置生效：同一段正文，特大档的字确实比小档大。
+    const bigCard = await render({ text: shortText }, { shareBodyFontSize: 48 });
+    const smallCard = await render({ text: shortText }, { shareBodyFontSize: 30 });
+    addFigure("特大字号 48px", bigCard.dataUrl);
+    addFigure("小字号 30px", smallCard.dataUrl);
+    const bigLine = firstBodyLineHeight(await pixels(bigCard.dataUrl));
+    const smallLine = firstBodyLineHeight(await pixels(smallCard.dataUrl));
+    say(`首行字高：48px 档 ${bigLine}px，30px 档 ${smallLine}px`);
+    // 48 与 30 的字面高度差约 18px，留一半余量。
+    check("字号设置确实作用到渲染上", bigLine - smallLine >= 9, true);
+    // 越界的覆盖值必须被夹住，不能让内容脚本传个 999 画出一张巨图。
+    // 注意这条只保证最终结果安全：shareValues 与 shareBodyType 各夹一次，
+    // 端到端量到的像素分不清是哪一层拦下的。SHARE_OVERRIDE_RULES 那层由
+    // share-card-options 的白名单用例单独盯。
+    const clamped = await render({ text: shortText }, { shareBodyFontSize: 999 });
+    const clampedLine = firstBodyLineHeight(await pixels(clamped.dataUrl));
+    say(`覆盖值 999 实际渲染的首行字高：${clampedLine}px（应等于 52px 档）`);
+    const capCard = await render({ text: shortText }, { shareBodyFontSize: 52 });
+    check("越界覆盖值被夹到上限", clampedLine, firstBodyLineHeight(await pixels(capCard.dataUrl)));
+
+    // ---- 3. 超长正文被截断，高度封顶 ----
+    const huge1 = await render({ text: "封顶测试。" + "这是一段会被截断的长正文内容。".repeat(300) });
+    const huge2 = await render({ text: "封顶测试。" + "这是一段会被截断的长正文内容。".repeat(900) });
+    addFigure("超长正文（已截断）", huge1.dataUrl);
+    say(`超长正文高度：${huge1.height} / ${huge2.height}（应相同）`);
+    check("两段不同长度的超长正文渲染出相同高度（都被封顶）", huge1.height, huge2.height);
+    // 正文区上限 1500px，加上头像行、页脚与内外边距，整卡不该超过 2200。
+    // 没有上限时这两张会是几万像素高。
+    check("整卡高度被控制在 2200px 以内", huge1.height <= 2200, true);
+    check("正文上限常量未被悄悄改大", SHARE_BODY_MAX_HEIGHT, 1500);
+    // 截断卡比未截断的短卡高得多，但远小于按原文长度线性外推的高度。
+    check("截断卡仍明显高于短卡（没有把正文整段丢掉）", huge1.height > shortCard.height + 800, true);
+
+    // ---- 4. 互动数据在页脚（分隔线以下），不再是独立色块 ----
+    const metrics = { replies: "12", reposts: "34", likes: "567", bookmarks: "89", views: "1.2万" };
+    // 正文必须够长：卡片太矮会撞到 canvasHeight 的 Math.max(620, …) 下限，
+    // 开关前后的高度差被截断成 0，测出来是假阴性（016 与 017 都踩过同一个坑）。
+    const metricsText = "互动数据位置测试。这段正文需要足够长，让卡片自然高度越过 620px 的画布下限，"
+      + "否则开关互动数据的高度差会被下限吃掉，测出的差值恒为 0。再补一行确保换到第三行以上。";
+    const withMetrics = await render({ text: metricsText, metrics });
+    await EagleSettings.update({ showShareMetrics: false });
+    const withoutMetrics = await render({ text: metricsText, metrics });
+    await EagleSettings.update({ showShareMetrics: true });
+    addFigure("带互动数据", withMetrics.dataUrl);
+    say(`互动数据开关高度差：${withMetrics.height - withoutMetrics.height}（1.32.0 之前是 90）`);
+    check("互动数据只再占 40px（页脚左列三行 vs 两行）", withMetrics.height - withoutMetrics.height, 40);
+
+    // 互动数据必须画在页脚带里、日期行**上方**。
+    // 几何：卡片底边 = 图高 - outer(48)；页脚带底边再往上 cardPadding(60)；
+    // 带高 100（三行）。日期基线在中轴线 +7，字号 23，字顶约在基线上方 17px。
+    // 所以「带顶 → 日期字顶」这 34px 就是互动数据那一行。
+    const wm = await pixels(withMetrics.dataUrl);
+    const wo = await pixels(withoutMetrics.dataUrl);
+    const bandBottom = wm.h - 108;
+    const bandTop = bandBottom - 100;
+    const dateCapTop = bandTop + 50 + 7 - 17;
+    const inkIn = (p, y0, y1) => {
+      let n = 0;
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = 108; x < 108 + 520; x += 2) {
+          const d = p.x.getImageData(x, y, 1, 1).data;
+          if (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2] < 170) n += 1;
+        }
+      }
+      return n;
+    };
+    const metricsRowInk = inkIn(wm, bandTop, dateCapTop - 4);
+    say(`互动数据行墨迹：${metricsRowInk}（区间 ${bandTop}–${dateCapTop - 4}）`);
+    check("互动数据画在页脚带里、日期行上方", metricsRowInk > 200, true);
+
+    // 不再断言"关掉后同位置为空"：关掉后页脚带只有两行，带顶就是日期行，
+    // 往上 34px 落在页脚分隔线上，量到的是分隔线本身而不是残留的互动数据。
+    // "没有残留的独立统计条"由 share-card-options 的 A2/B2 负责（surfaceSubtle 计数）。
+
+    // 也不去量页脚分隔线：它用 theme.divider（浅灰，亮度 230+），
+    // 任何"墨迹"阈值都抓不到它，得单独定一套颜色判定，不值当。
+    // 互动数据落在页脚带内这件事，已经由上面按几何算出的区间 + 40px 高度差钉死了。
+
+    // ---- 5. 页脚底下不许有多余空行 ----
+    // 卡片本身已经有 60px 的 cardPadding，页脚带**不再**另外留 20px 底部内边距，
+    // 否则叠出 80px，看起来就是"页脚下面还挂着一条空行"（用户两次反馈的那条）。
+    // 最后一行墨迹到图片底边的距离应当正好是 cardPadding(60) + outer(48) = 108。
+    const lastInkRow = (p) => {
+      for (let y = p.h - 1; y > p.h / 2; y -= 1) {
+        for (let x = 108; x < 900; x += 2) {
+          const d = p.x.getImageData(x, y, 1, 1).data;
+          if (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2] < 170) return y;
+        }
+      }
+      return -1;
+    };
+    const bottomGap = wm.h - lastInkRow(wm);
+    say(`末行到图片底边：${bottomGap}px（应约等于 cardPadding 60 + outer 48）`);
+    check("页脚下方没有多余空行", bottomGap <= 112, true);
+
+    // 关掉互动数据时同样不该多出空白。
+    const bottomGapNoMetrics = wo.h - lastInkRow(wo);
+    say(`关掉数据后末行到底边：${bottomGapNoMetrics}px`);
+    check("无互动数据时底部间距一致", Math.abs(bottomGapNoMetrics - bottomGap) <= 4, true);
+
+    // ---- 6. 纵向节奏：块间距要从**字面**算起，不是从行盒算起 ----
+    // textBaseline="top" 时 50px 的字实际占约 51px，而行高 72px，末行下面凭空多出
+    // 21px。不扣掉这段余量，正文下方就比上方多空一截（"上面挤、下面虚"）。
+    // 用一行正文的卡片来量：正文字面底 → 页脚分隔线，应当接近 40（gapBlock 收尾值）。
+    // ⚠️ 正文必须够长。第一版用了一行短句，卡片撞上 Math.max(620, …) 下限，
+    // 下面按"卡片底 = 图高 − outer"推出来的页脚坐标**全是错的**，量到 12px 还
+    // 一度以为是间距算错了。016 / 017 / 本文件第 4 节都栽过同一处。
+    await EagleSettings.update({ showShareMetrics: true, showShareTranslationLabel: false });
+    const rhythm = await render({
+      text: "正文到页脚的间距测量用例。这段文字要足够长，让卡片自然高度越过 620px 的画布下限，"
+        + "否则卡片会被下限撑开，页脚的位置就不再等于'图高减去外边距'，按几何反推出来的"
+        + "分隔线坐标会整个偏掉。再补一句凑够行数。",
+      metrics
+    });
+    const rp = await pixels(rhythm.dataUrl);
+    // 正文字面底：从头部下方往下找最后一段深色行的底边（页脚在分隔线以下，另算）。
+    const rowHasInk = (p, y, x0, x1, cut) => {
+      for (let x = x0; x < x1; x += 1) {
+        const d = p.x.getImageData(x, y, 1, 1).data;
+        if (0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2] < cut) return true;
+      }
+      return false;
+    };
+    const footerBandTop = (rp.h - 108) - 100;
+    const dividerY = footerBandTop - 24;
+    let bodyInkBottom = -1;
+    for (let y = dividerY - 4; y > 200; y -= 1) {
+      if (rowHasInk(rp, y, 108, 972, 120)) { bodyInkBottom = y; break; }
+    }
+    const bodyToDivider = dividerY - bodyInkBottom;
+    say(`正文字面底 → 分隔线：${bodyToDivider}px（目标 40 上下）`);
+    check("正文到页脚分隔线的间距按字面算，不留行盒余量", bodyToDivider >= 34 && bodyToDivider <= 50, true);
+    await EagleSettings.update({ showShareTranslationLabel: true });
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

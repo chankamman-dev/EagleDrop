@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>X 挑回复拼长图：原推文与已勾回复被回收后仍能导出</title>
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-share.css">
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  article { background: #fff; border-radius: 8px; padding: 10px; margin: 8px 0; width: 520px; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">X「挑几条回复一起拼」端到端（1.47.0 修复）</h1>
+<p>线上失效的过程：用户在详情页往下翻去勾回复，X 的虚拟列表把顶部的原推文和先勾的回复移出 DOM；
+确认后旧实现才回页面按 statusId 找 article 取数据，第一条就抛「找不到这条推文」。</p>
+<div id="stage"></div>
+<div id="log">运行中…</div>
+
+<script>
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, sendMessage: async () => ({}),
+      onMessage: { addListener: () => {} }, onInstalled: { addListener: () => {} } },
+    storage: { sync: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [] }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script src="../queue-ui.js"></script>
+<script src="../tweet-share-ui.js"></script>
+<script src="../content.js"></script>
+<script>
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const stage = document.querySelector("#stage");
+
+  // 与 tests/thread-detect.html 同一套假 article：作者行里指向自身的 status 链接（含 <time>），
+  // 引用卡是 [role="link"] + User-Name。timeFirst=false 时引用卡排在自身时间戳之前。
+  function article({ account, statusId, quoted = null, timeFirst = true }) {
+    const el = document.createElement("article");
+    const header = document.createElement("div");
+    const name = document.createElement("div");
+    name.setAttribute("data-testid", "User-Name");
+    name.innerText = `${account}\n@${account}`;
+    const selfLink = document.createElement("a");
+    selfLink.setAttribute("href", `/${account}/status/${statusId}`);
+    const time = document.createElement("time");
+    time.setAttribute("datetime", "2026-10-16T08:00:00.000Z");
+    time.textContent = "10月16日";
+    selfLink.append(time);
+    header.append(name, selfLink);
+    const body = document.createElement("div");
+    body.setAttribute("data-testid", "tweetText");
+    body.textContent = `${account} 的第 ${statusId} 条`;
+    let quoteEl = document.createComment("");
+    if (quoted) {
+      quoteEl = document.createElement("div");
+      quoteEl.setAttribute("role", "link");
+      const qName = document.createElement("div");
+      qName.setAttribute("data-testid", "User-Name");
+      qName.textContent = quoted.account;
+      const qLink = document.createElement("a");
+      qLink.setAttribute("href", `/${quoted.account}/status/${quoted.statusId}`);
+      const qTime = document.createElement("time");
+      qTime.textContent = "10月1日";
+      qLink.append(qTime);
+      const qText = document.createElement("div");
+      qText.setAttribute("data-testid", "tweetText");
+      qText.textContent = "被引用的内容";
+      quoteEl.append(qName, qLink, qText);
+    }
+    if (timeFirst) el.append(header, body, quoteEl);
+    else el.append(body, quoteEl, header);
+    return el;
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    const api = globalThis.EagleXThread;
+    // getStatusId() 读的是地址栏：把测试页"变成"一个推文详情页。
+    history.replaceState(null, "", "/alice/status/601");
+
+    stage.replaceChildren(
+      article({ account: "alice", statusId: "601" }),
+      article({ account: "bob", statusId: "602" }),
+      // 引用卡排在时间戳之前：getArticleStatusInfo 会取到 900，
+      // findTweetArticle 必须能按本条自己的 603 找回来。
+      article({ account: "carol", statusId: "603", quoted: { account: "dave", statusId: "900" }, timeFirst: false }),
+      article({ account: "erin", statusId: "604" })
+    );
+    // 分享弹窗已经生成好的那张原推文卡，原样传进来。
+    const focusCard = { statusId: "601", authorName: "alice", text: "弹窗里那张原推文卡" };
+
+    const picked = api.openReplyPicker(focusCard);
+    await sleep(150);
+    const boxes = Array.from(document.querySelectorAll(".eagle-reply-check"));
+    check("四条都建了复选框", boxes.length, 4);
+    check("原推文锁定选中", boxes[0].dataset.checked, "true");
+    boxes[1].click();
+    boxes[2].click();
+    await sleep(400);
+
+    // 往下翻：原推文与先勾的 602 被虚拟列表回收。
+    stage.querySelector("article").remove();
+    stage.querySelector("article").remove();
+    await sleep(800);
+    const count = document.querySelector(".eagle-reply-count")?.textContent;
+    check("回收后计数不变", count, "已选 3 条");
+
+    const confirm = document.querySelector(".eagle-reply-action.is-primary");
+    confirm.click();
+    const cards = await picked;
+    check("确认后拿到三张卡，按页面顺序", cards.map((card) => card.statusId), ["601", "602", "603"]);
+    check("第一张就是弹窗传进来的原推文卡", cards[0] === focusCard, true);
+    check("已被回收的 602 数据完整", cards[1]?.text, "bob 的第 602 条");
+    check("602 的作者取对了", cards[1]?.handle, "@bob");
+    check("引用卡在时间戳之前的 603 取的是本条正文", cards[2]?.text, "carol 的第 603 条");
+    check("603 的来源链接是本条而不是被引用的 900",
+      cards[2]?.website, "https://x.com/carol/status/603");
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+
+  run().catch((error) => {
+    say(`FAIL  运行异常：${error?.stack || error}`, "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

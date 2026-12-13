@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Reddit 分享图测试（属性提取 · 站点标识 · 评论识别）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 260px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  /* 藏起来但**不能 display:none**——勾选浮层要量 getBoundingClientRect。 */
+  #stage { position: absolute; left: -9999px; top: 0; width: 600px; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">Reddit 分享图</h1>
+<div id="stage"></div>
+<div class="row">
+  <div id="cards" class="row"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script src="../queue-ui.js"></script>
+<script src="../tweet-share-ui.js"></script>
+<script src="../reddit.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const stage = document.querySelector("#stage");
+  const lum = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+  async function pixels(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    return { x, w: img.naturalWidth, h: img.naturalHeight };
+  }
+  function inkIn(p, x0, y0, x1, y1, threshold = 250) {
+    let n = 0;
+    for (let y = y0; y < y1; y += 2) {
+      for (let x = x0; x < x1; x += 2) if (lum(p.x.getImageData(x, y, 1, 1).data) < threshold) n += 1;
+    }
+    return n;
+  }
+  function addFigure(caption, dataUrl) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+
+  // 按新版 shreddit 的结构搭假 DOM：数据全在自定义元素的属性上。
+  function buildPost({ id = "abc123", sub = "r/programming", author = "some_dev",
+    title = "Why your abstraction is wrong", body = "", score = "4200", comments = "318" } = {}) {
+    const post = document.createElement("shreddit-post");
+    post.setAttribute("permalink", `/r/${sub.slice(2)}/comments/${id}/some_slug/`);
+    post.setAttribute("subreddit-prefixed-name", sub);
+    post.setAttribute("author", author);
+    post.setAttribute("post-title", title);
+    post.setAttribute("score", score);
+    post.setAttribute("comment-count", comments);
+    post.setAttribute("created-timestamp", "2026-08-16T09:30:00+08:00");
+    if (body) {
+      const slot = document.createElement("div");
+      slot.setAttribute("slot", "text-body");
+      slot.textContent = body;
+      post.append(slot);
+    }
+    return post;
+  }
+
+  function buildComment({ id = "t1_x", author = "commenter", text = "评论内容", depth = "0", score = "12" } = {}) {
+    const node = document.createElement("shreddit-comment");
+    node.setAttribute("thingid", id);
+    node.setAttribute("author", author);
+    node.setAttribute("depth", depth);
+    node.setAttribute("score", score);
+    const slot = document.createElement("div");
+    slot.setAttribute("slot", "comment");
+    slot.textContent = text;
+    node.append(slot);
+    return node;
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      shareExportScale: 1, shareFormat: "png", shareTheme: "light",
+      shareBackground: "gradient", shareAspect: "auto", shareBodyFontSize: 36,
+      showShareMetrics: true, showShareWatermark: false, showShareQrCode: false
+    });
+    const api = globalThis.EagleRedditDebug;
+    if (!api?.buildShareCard) throw new Error("reddit.js 没有挂出 EagleRedditDebug");
+
+    // ---- 1. permalink 解析 ----
+    check("从 permalink 取出帖子 id",
+      api.postIdFromPermalink("/r/programming/comments/abc123/some_slug/"), "abc123");
+    check("结尾没有斜杠也能取",
+      api.postIdFromPermalink("/r/x/comments/zzz9"), "zzz9");
+    // 用 split 而不是正则，畸形输入要稳。
+    check("不含 comments 段时返回空", api.postIdFromPermalink("/r/programming/"), "");
+    check("空值不报错", api.postIdFromPermalink(""), "");
+
+    // ---- 2. 帖子提取 ----
+    const long = "重复代码的成本是线性的，错误抽象的成本是指数的。这段要够长，"
+      + "让卡片越过 620px 的画布下限，否则按几何取的探针窗口会整体偏掉。再补一句到第三行。";
+    stage.replaceChildren(buildPost({ body: long }));
+    const card = api.buildShareCard("abc123");
+    check("卡片标出站点为 reddit", card.site, "reddit");
+    check("主行是 r/subreddit（比用户名更能说明出处）", card.authorName, "r/programming");
+    check("次行是 u/author", card.handle, "u/some_dev");
+    check("分数映射到赞", card.metrics.likes, "4200");
+    check("评论数映射到回复", card.metrics.replies, "318");
+    check("来源链接补成绝对地址",
+      card.website, "https://www.reddit.com/r/programming/comments/abc123/some_slug/");
+    // 标题是 Reddit 帖子的主体，正文是补充，两者之间空一行。
+    check("标题在前、正文在后，中间空一行",
+      card.text.startsWith("Why your abstraction is wrong\n\n"), true);
+
+    // 链接帖 / 图片帖没有正文，卡片只显示标题——那本来就是它的全部内容。
+    stage.replaceChildren(buildPost({ id: "noBody", body: "" }));
+    const linkCard = api.buildShareCard("noBody");
+    check("没有正文时只留标题", linkCard.text, "Why your abstraction is wrong");
+
+    // ---- 3. 站点标识 ----
+    stage.replaceChildren(buildPost({ body: long }));
+    const shot = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: api.buildShareCard("abc123") });
+    const xShot = await dispatch({ type: "RENDER_TWEET_SHARE_CARD",
+      card: { ...api.buildShareCard("abc123"), site: "x" } });
+    check("Reddit 卡渲染成功", shot?.ok, true);
+    addFigure("Reddit 卡", shot.dataUrl);
+    addFigure("同内容的 X 卡", xShot.dataUrl);
+    const pr = await pixels(shot.dataUrl);
+    const px = await pixels(xShot.dataUrl);
+    const logoR = inkIn(pr, 920, 120, 984, 184);
+    const logoX = inkIn(px, 920, 120, 984, 184);
+    say(`右上角墨量：Reddit ${logoR}，X ${logoX}`);
+    check("Reddit 卡右上角画了标识", logoR > 60, true);
+    check("X 卡右上角也画了标识（探针有效）", logoX > 60, true);
+    check("两者不是同一个图形", logoR !== logoX, true);
+    say(`Reddit 卡文件名：${shot.filename}`);
+    check("文件名标的是 Reddit 分享图", /Reddit 分享图/.test(shot.filename), true);
+
+    // ---- 4. 评论识别 ----
+    // 只取顶层评论：楼中楼嵌进长图会丢掉缩进关系，读起来反而乱。
+    const post = buildPost({ body: long });
+    const comments = [
+      buildComment({ id: "t1_a", author: "alice", text: "第一条评论" }),
+      buildComment({ id: "t1_b", author: "bob", text: "第二条评论" }),
+      buildComment({ id: "t1_c", author: "carol", text: "楼中楼回复", depth: "1" }),
+      buildComment({ id: "t1_d", author: "dave", text: "第三条评论" })
+    ];
+    stage.replaceChildren(post, ...comments);
+    const found = api.findCommentNodes();
+    say(`识别到顶层评论 ${found.length} 条（另有 1 条楼中楼）`);
+    check("只取 depth=0 的顶层评论", found.length, 3);
+    check("楼中楼被排除",
+      found.some((n) => n.getAttribute("thingid") === "t1_c"), false);
+
+    const commentCard = api.commentCardFrom(found[0], 0);
+    check("评论卡作者带 u/ 前缀", commentCard.authorName, "u/alice");
+    check("评论卡正文取自 [slot=comment]", commentCard.text, "第一条评论");
+    check("评论卡不带来源链接", commentCard.website, "");
+    check("评论卡也标 reddit 站点", commentCard.site, "reddit");
+
+    // ---- 5. 勾选浮层的 key 要稳定（1.47.0：以前用下标，评论一加载勾选就错位）----
+    // 组装、顺序与回收由 tests/picker-recycle.html 覆盖，这里只管 key。
+    check("有 thingid 时 key 就是 thingid", api.commentKey(found[0]), "t1_a");
+    check("同一条评论重建成新元素后 key 不变",
+      api.commentKey(found[1].cloneNode(true)), api.commentKey(found[1]));
+    const noIdA = found[0].cloneNode(true);
+    const noIdB = found[2].cloneNode(true);
+    noIdA.removeAttribute("thingid");
+    noIdB.removeAttribute("thingid");
+    check("没有 thingid 时退回内容指纹，且不同评论指纹不同",
+      api.commentKey(noIdA).startsWith("fp-") && api.commentKey(noIdA) !== api.commentKey(noIdB), true);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+
+  run().catch((error) => {
+    say(`FAIL  运行异常：${error?.stack || error}`, "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

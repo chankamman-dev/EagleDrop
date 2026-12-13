@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>推文分享图弹窗 · 手工测试</title>
+  <!-- 这是一个**视觉预览页**，零断言：点按钮打开弹窗，用眼睛看排版与动效。
+       弹窗的自动化断言由 tests/share-card-editor.html 负责（39 项）。
+       run-headless.js 不会跑这一页——契约与分类见 tests/README.md。 -->
+  <!-- plan 009：content.css 已拆分，顺序必须与 manifest 一致 -->
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-confirm.css">
+<link rel="stylesheet" href="../content-popover.css">
+<link rel="stylesheet" href="../content-buttons.css">
+<link rel="stylesheet" href="../content-share.css">
+<link rel="stylesheet" href="../content-sites.css">
+<link rel="stylesheet" href="../content-queue.css">
+<link rel="stylesheet" href="../content-collector.css">
+<link rel="stylesheet" href="../content-motion.css">
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eef1f6; font-family: system-ui, sans-serif; }
+    #open { padding: 12px 20px; border: 0; border-radius: 14px; background: #20232b; color: #fff; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <button id="open" type="button">预览推文分享图</button>
+  <script>
+    const sample = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="920" viewBox="0 0 1080 920">
+      <defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#f0efff"/><stop offset="1" stop-color="#eaf6ff"/></linearGradient><linearGradient id="brand" x2="1" y2="1"><stop stop-color="#3f6df4"/><stop offset="1" stop-color="#7647eb"/></linearGradient></defs>
+      <rect width="1080" height="920" fill="url(#g)"/><rect x="48" y="48" width="984" height="824" rx="34" fill="white"/>
+      <circle cx="152" cy="152" r="44" fill="#6d5df7"/><text x="152" y="165" fill="white" font-size="38" text-anchor="middle">E</text>
+      <text x="220" y="145" fill="#17191f" font-size="32" font-weight="700">EagleDrop</text><text x="220" y="182" fill="#69717d" font-size="25">@eagledrop</text>
+      <text x="92" y="284" fill="#20232b" font-size="34">这是推文分享图的排版预览。</text><text x="92" y="336" fill="#20232b" font-size="34">正文、译文与媒体会组合在同一张 PNG 中。</text>
+      <rect x="92" y="400" width="896" height="330" rx="22" fill="#d9d5ff"/><circle cx="540" cy="565" r="82" fill="#6657f5" opacity=".6"/>
+      <path d="M92 778h896" stroke="#e7e9ee" stroke-width="2"/><text x="92" y="826" fill="#6f7782" font-size="23">2026年7月22日 12:00</text><rect x="858" y="803" width="32" height="32" rx="8" fill="url(#brand)"/><path d="M874 809v14m0 0 6-6m-6 6-6-6" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text x="988" y="826" fill="#747b89" font-size="20" text-anchor="end">EagleDrop</text>
+    </svg>`;
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sample)}`;
+    globalThis.chrome = { runtime: { sendMessage: async (message) => message.type === "RENDER_TWEET_SHARE_CARD"
+      ? { ok: true, dataUrl, width: 1080, height: 920, filename: "推文分享图.png" }
+      : { ok: true, downloadId: 1 } } };
+    globalThis.EagleShared = { themeClass: () => "", playFeedbackSound: () => {} };
+    globalThis.EagleMediaQueueUI = { showFeedback: () => {} };
+  </script>
+  <script src="../tweet-share-ui.js"></script>
+  <script>
+    document.querySelector("#open").addEventListener("click", () => EagleTweetShareUI.open({
+      authorName: "EagleDrop",
+      handle: "@eagledrop",
+      website: "https://x.com/eagledrop/status/1"
+    }));
+  </script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+/* content-motion.css — 按压反馈、指针门控、精简动效开关与窄屏适配。
+   这一段横跨采集面板、灯箱与弹出菜单，按组件拆会打乱层叠顺序，故单独成片。
+
+   由 plan 009 从 content.css 拆出。**只做搬运，未改动任何一条规则。**
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+/* ---- 按压反馈与指针门控（plan 002）------------------------------------ */
+/* 按压反馈是界面在说"我收到了"。缺失时按钮感觉是死的。
+   缩放一律 .97（图标类小按钮同值即可），不自行发明其它数值；
+   禁用态不给反馈，所以统一带 :not(:disabled)。 */
+
+.eagle-collector-refresh,
+.eagle-collector-view,
+.eagle-collector-toggle {
+  transition: transform 160ms var(--collector-ease-out);
+}
+
+.eagle-collector-chip:active:not(:disabled),
+.eagle-collector-refresh:active:not(:disabled),
+.eagle-collector-view:active:not(:disabled),
+.eagle-collector-toggle:active:not(:disabled),
+.eagle-collector-zoom:active,
+.eagle-collector-step:active:not(:disabled),
+.eagle-collector-segment-button:active,
+.eagle-collector-close:active {
+  transform: scale(.97);
+}
+
+/* 灯箱是 body 级独立元素，不在 .eagle-collector-panel 内，继承不到
+   --collector-ease-out。它此前也不受精简动效覆盖，该缺陷由 plan 026 修复——
+   见本文件末尾按 :root[data-eagle-motion] 补的那两段。 */
+.eagle-collector-lightbox-close {
+  transition: background 160ms ease, transform 160ms var(--eagle-ease-out);
+}
+
+.eagle-collector-lightbox-nav:active:not(:disabled),
+.eagle-collector-lightbox-close:active,
+.eagle-collector-lightbox-source:active,
+.eagle-popover-item:active {
+  transform: scale(.97);
+}
+
+/* 带位移/缩放的 hover 才需要门控；纯颜色/背景的 hover 保持原样。
+   触屏点击会触发 hover 并卡住，位移类动效会一直挂在那儿。 */
+@media (hover: hover) and (pointer: fine) {
+  .eagle-collector-item:hover {
+    transform: translateY(-2px);
+  }
+
+  .eagle-collector-item:hover .eagle-collector-thumb img {
+    transform: scale(1.04);
+  }
+
+  .eagle-collector-item:hover .eagle-collector-zoom {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .eagle-collector-lightbox-nav:hover:not(:disabled) {
+    transform: scale(1.07);
+  }
+}
+
+/* 粗指针设备上让「查看大图」常驻：它默认 opacity: 0、只在 hover 时出现，
+   触屏用户此前**完全无法触达**大图预览。 */
+@media (hover: none), (pointer: coarse) {
+  .eagle-collector-zoom {
+    opacity: .92;
+    transform: none;
+  }
+}
+
+.eagle-collector-panel[data-motion="reduced"],
+.eagle-collector-panel[data-motion="reduced"] * {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eagle-collector-panel[data-motion="system"],
+  .eagle-collector-panel[data-motion="system"] * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ---- 精简动效的覆盖面补齐（plan 026）--------------------------------- */
+/* 上面那两条只管 .eagle-collector-panel 内部。两个 body 级组件此前不在任何一套
+   机制的覆盖范围内：
+   - 大图预览灯箱：不在采集面板内，[data-motion] 选不到；它的 JS 进出场走
+     animateOnce() → motionEnabled()，本来就受控，缺的只是 CSS 过渡这一半。
+   - 分享图预览弹窗：022–024 加的编辑区折叠、预览重排淡入、按钮过渡全是
+     CSS 过渡，没有 WAAPI，所以补这一段就够。 */
+:root[data-eagle-motion="reduced"] .eagle-collector-lightbox,
+:root[data-eagle-motion="reduced"] .eagle-collector-lightbox *,
+:root[data-eagle-motion="reduced"] .eagle-share-overlay,
+:root[data-eagle-motion="reduced"] .eagle-share-overlay * {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-eagle-motion="system"] .eagle-collector-lightbox,
+  :root[data-eagle-motion="system"] .eagle-collector-lightbox *,
+  :root[data-eagle-motion="system"] .eagle-share-overlay,
+  :root[data-eagle-motion="system"] .eagle-share-overlay * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .eagle-collector-panel {
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+    border-radius: var(--eagle-radius-md);
+  }
+}

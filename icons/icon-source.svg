@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x2=".8" y2="1">
+      <stop stop-color="#517bff"/><stop offset="1" stop-color="#542edb"/>
+    </linearGradient>
+    <linearGradient id="snow" x2=".3" y2="1">
+      <stop offset=".35" stop-color="white"/><stop offset="1" stop-color="#d7e1ff"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".2" y2="1">
+      <stop stop-color="#ffda28"/><stop offset=".75" stop-color="#ffb600"/><stop offset="1" stop-color="#ff8800"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="128" height="128" rx="30"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path fill="url(#sky)" d="M0 0h128v128H0z"/>
+    <g transform="rotate(-12 64 72)">
+      <path fill="url(#snow)" d="M5 80C5 48 28 22 63 22C83 16 95 25 111 15Q115 31 96 37Q106 39 116 34Q114 47 105 50Q120 65 120 86C127 97 125 103 115 102Q115 113 107 113L114 150H11L18 113Q9 115 10 102C-2 104-2 95 5 80Z"/>
+      <path fill="#c9d3fb" d="M111 15Q110 33 81 34Q97 41 105 50Q114 47 116 34Q107 42 95 38Q113 32 111 15Z"/>
+      <g fill="#111539">
+        <ellipse cx="35" cy="70" rx="9" ry="16"/>
+        <ellipse cx="89" cy="70" rx="9" ry="16"/>
+      </g>
+      <g fill="white">
+        <ellipse cx="37" cy="62" rx="2.6" ry="3.3"/>
+        <ellipse cx="87" cy="62" rx="2.6" ry="3.3"/>
+      </g>
+      <path fill="url(#gold)" d="M49 83V80C49 65 75 65 75 80V83H78Q86 83 81 89L66 102Q62 106 58 102L43 89Q38 83 46 83Z"/>
+    </g>
+    <g transform="rotate(-9 64 124)">
+      <rect x="24" y="109" width="80" height="63" rx="9" fill="#b1bde7"/>
+      <rect x="24" y="111" width="80" height="63" rx="9" fill="white"/>
+      <rect x="30" y="117" width="68" height="50" rx="4" fill="#57dac6"/>
+      <circle cx="86" cy="127" r="5" fill="white"/>
+    </g>
+  </g>
+</svg>

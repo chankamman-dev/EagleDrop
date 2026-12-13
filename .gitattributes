@@ -1,0 +1,9 @@
+# 项目文件统一使用 LF；避免 Windows 上 checkout 时被改写成 CRLF，
+# 否则每次操作都会让全部文件显示为已修改。
+* text=auto eol=lf
+
+# 二进制资源不做任何转换
+*.png binary
+*.webp binary
+*.crx binary
+*.zip binary

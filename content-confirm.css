@@ -1,0 +1,99 @@
+/* content-confirm.css — 保存前确认面板（.eagle-confirm-*）。
+
+   由 plan 009 从 content.css 拆出。**只做搬运，未改动任何一条规则。**
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+/* 保存前确认面板 */
+.eagle-confirm-overlay {
+  --ec-accent: var(--eagle-accent);
+  --ec-text: #202431;
+  --ec-muted: #73798a;
+  --ec-border: #e5e7ed;
+  --ec-surface: #fff;
+  --ec-soft: #f5f6f9;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  display: grid !important;
+  place-items: center !important;
+  box-sizing: border-box !important;
+  padding: 24px !important;
+  background: rgba(20, 23, 32, .38) !important;
+  opacity: 0;
+  backdrop-filter: blur(0);
+  transition: opacity 180ms ease, backdrop-filter 240ms ease;
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif !important;
+}
+.eagle-confirm-overlay.is-open { opacity: 1; backdrop-filter: blur(8px); }
+.eagle-confirm-overlay.eagle-confirm-dark {
+  --ec-text: #f1f3f8;
+  --ec-muted: #9ea5b5;
+  --ec-border: #343845;
+  --ec-surface: #20232b;
+  --ec-soft: #292d37;
+}
+.eagle-confirm-dark .eagle-confirm-summary { background: linear-gradient(135deg, #332e58, #292d37) !important; }
+.eagle-confirm-dark .eagle-confirm-thumb { background: #40396d !important; }
+.eagle-confirm-panel {
+  width: min(560px, calc(100vw - 32px)) !important;
+  max-height: min(760px, calc(100vh - 32px)) !important;
+  overflow: hidden !important;
+  border: 1px solid rgba(255,255,255,.72) !important;
+  border-radius: var(--eagle-radius-lg) !important;
+  background: var(--ec-surface) !important;
+  color: var(--ec-text) !important;
+  box-shadow: 0 28px 80px rgba(17, 20, 31, .28) !important;
+  transform: translateY(12px) scale(.97);
+  transition: transform 300ms var(--eagle-ease-out);
+}
+.eagle-confirm-overlay.is-open .eagle-confirm-panel { transform: translateY(0) scale(1); }
+.eagle-confirm-panel *, .eagle-confirm-panel *::before, .eagle-confirm-panel *::after { box-sizing: border-box !important; }
+.eagle-confirm-panel form { display: flex !important; max-height: inherit !important; flex-direction: column !important; margin: 0 !important; }
+.eagle-confirm-panel header { display: flex !important; align-items: center !important; justify-content: space-between !important; padding: 22px 24px 14px !important; }
+.eagle-confirm-panel header span { display: block !important; margin-bottom: 3px !important; color: var(--ec-accent) !important; font-size: 11px !important; font-weight: 750 !important; letter-spacing: .08em !important; }
+.eagle-confirm-panel h2 { margin: 0 !important; color: var(--ec-text) !important; font-size: 21px !important; line-height: 1.25 !important; }
+.eagle-confirm-close { width: 34px !important; height: 34px !important; padding: 0 !important; border: 0 !important; border-radius: 50% !important; background: var(--ec-soft) !important; color: var(--ec-muted) !important; cursor: pointer !important; font: 24px/32px system-ui !important; }
+.eagle-confirm-summary { display: flex !important; align-items: center !important; gap: 12px !important; margin: 0 24px 14px !important; padding: 12px !important; border-radius: var(--eagle-radius-md) !important; background: linear-gradient(135deg, #f0edff, #f7f8fb) !important; }
+.eagle-confirm-thumb { display: grid !important; flex: 0 0 52px !important; width: 52px !important; height: 52px !important; place-items: center !important; overflow: hidden !important; border-radius: var(--eagle-radius-sm) !important; background: #e7e3ff !important; color: var(--ec-accent) !important; font-size: 24px !important; }
+.eagle-confirm-thumb img { width: 100% !important; height: 100% !important; object-fit: cover !important; }
+.eagle-confirm-summary > span:last-child { display: grid !important; min-width: 0 !important; gap: 4px !important; }
+.eagle-confirm-summary strong { overflow: hidden !important; color: var(--ec-text) !important; font-size: 13px !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+.eagle-confirm-summary small { color: var(--ec-muted) !important; font-size: 11px !important; }
+.eagle-confirm-body { display: grid !important; gap: 13px !important; overflow-y: auto !important; padding: 2px 24px 20px !important; scrollbar-width: thin !important; }
+.eagle-confirm-field { display: grid !important; gap: 6px !important; margin: 0 !important; color: var(--ec-text) !important; }
+.eagle-confirm-field[hidden] { display: none !important; }
+.eagle-confirm-label { color: var(--ec-text) !important; font-size: 11px !important; font-weight: 700 !important; }
+.eagle-confirm-field small { color: var(--ec-muted) !important; font-size: 10px !important; line-height: 1.4 !important; }
+.eagle-confirm-panel input:not([type="checkbox"]), .eagle-confirm-panel select {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 40px !important;
+  margin: 0 !important;
+  padding: 0 11px !important;
+  border: 1px solid var(--ec-border) !important;
+  border-radius: var(--eagle-radius-sm) !important;
+  outline: 0 !important;
+  background: var(--ec-surface) !important;
+  color: var(--ec-text) !important;
+  box-shadow: none !important;
+  font: 12px/1.4 Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif !important;
+}
+.eagle-confirm-panel input:focus, .eagle-confirm-panel select:focus { border-color: var(--ec-accent) !important; box-shadow: 0 0 0 4px rgba(102,87,245,.12) !important; }
+.eagle-confirm-check { display: flex !important; align-items: center !important; gap: 7px !important; margin: 1px 0 0 !important; color: var(--ec-muted) !important; font-size: 10.5px !important; cursor: pointer !important; }
+.eagle-confirm-check input { width: 14px !important; height: 14px !important; margin: 0 !important; accent-color: var(--ec-accent) !important; }
+.eagle-confirm-stitch { overflow: hidden !important; margin-top: 3px !important; border: 1px solid var(--ec-border) !important; border-radius: var(--eagle-radius-md) !important; background: var(--ec-soft) !important; }
+.eagle-confirm-stitch summary { padding: 13px 14px !important; color: var(--ec-text) !important; cursor: pointer !important; font-size: 11.5px !important; font-weight: 720 !important; }
+.eagle-confirm-grid { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; padding: 2px 14px 14px !important; }
+.eagle-confirm-panel footer { display: flex !important; justify-content: flex-end !important; gap: 10px !important; padding: 15px 24px 20px !important; border-top: 1px solid var(--ec-border) !important; }
+.eagle-confirm-panel footer button { min-width: 94px !important; height: 40px !important; padding: 0 16px !important; border: 0 !important; border-radius: var(--eagle-radius-sm) !important; cursor: pointer !important; font-size: 12px !important; font-weight: 720 !important; transition: transform 220ms var(--eagle-ease-out), filter 130ms ease !important; }
+.eagle-confirm-panel footer button:active { transform: scale(.94) !important; }
+.eagle-confirm-secondary { background: var(--ec-soft) !important; color: var(--ec-text) !important; }
+.eagle-confirm-primary { background: linear-gradient(135deg, #6d5df7, #5748eb) !important; color: white !important; box-shadow: 0 9px 22px rgba(102,87,245,.25) !important; }
+.eagle-confirm-primary:hover { filter: brightness(1.06) !important; }
+@media (max-width: 520px) {
+  .eagle-confirm-overlay { padding: 10px !important; }
+  .eagle-confirm-panel { width: calc(100vw - 20px) !important; max-height: calc(100vh - 20px) !important; border-radius: var(--eagle-radius-lg) !important; }
+  .eagle-confirm-grid { grid-template-columns: 1fr !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eagle-confirm-overlay, .eagle-confirm-panel { transition: none !important; }
+}

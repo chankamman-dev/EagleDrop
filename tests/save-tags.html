@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>按站点自动标签（1.47.0）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">按站点自动标签</h1>
+<p>模板解析的纯函数断言，加两条真实链路：队列保存（<code>ENQUEUE_SAVE</code>）与分享图保存
+（<code>SAVE_GENERATED_TO_EAGLE</code>）。Eagle 由 <code>fetch</code> 桩模拟，断言的是真正发给
+<code>/api/item/addFromURL</code> 的请求体。</p>
+<div id="log">运行中…</div>
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: {
+      id: "mock-ext-id",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      sendMessage: async () => ({})
+    },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: {
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [],
+      sendMessage: async () => ({}),
+      create: async () => ({ id: 1 }),
+      remove: async () => {},
+      get: async () => ({ status: "complete" })
+    },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1, search: async () => [], cancel: async () => {},
+      onChanged: { addListener: () => {}, removeListener: () => {} } }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) {
+        const maybeAsync = fn(message, {}, (response) => resolve(response));
+        if (maybeAsync === true) handled = true;
+      }
+      if (!handled) resolve(null);
+    });
+  }
+
+  // 假 Eagle：只认 application/info 与 addFromURL，记下每次导入的请求体。
+  const eagleImports = [];
+  const realFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input?.url || input);
+    if (url.includes("/api/application/info")) {
+      return new Response(JSON.stringify({ status: "success", data: { version: "4.0-mock" } }));
+    }
+    if (url.includes("/api/item/addFromURL")) {
+      eagleImports.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ status: "success", data: { id: `ITEM${eagleImports.length}` } }));
+    }
+    return realFetch(input, init);
+  };
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  import { parseTagTemplate, resolveSaveTags } from "../background.js";
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const TINY_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+  async function run() {
+    await EagleSettings.ready;
+    const day = new Date(2026, 9, 16, 12, 0, 0);
+    const base = { ...EagleSettings.DEFAULTS };
+
+    // ---- 1. 模板解析 ----
+    check("逗号 / 中文逗号 / 顿号 / 换行都能分隔",
+      parseTagTemplate("甲, 乙，丙、丁\n 戊 ;己"), ["甲", "乙", "丙", "丁", "戊", "己"]);
+    check("空模板没有标签", parseTagTemplate("  "), []);
+
+    // ---- 2. 变量与合并 ----
+    const values = { ...base, saveTagsAll: "待整理, {日期}", saveTagsX: "作者:{作者}, {站点}收藏, X" };
+    check("自带标签在前、通用模板、站点模板依次追加并去重",
+      resolveSaveTags(["X", "Twitter", "#话题"], { site: "x", author: "Alice", website: "https://x.com/a/status/1" }, values, day),
+      ["X", "Twitter", "#话题", "待整理", "2026-10-16", "作者:Alice", "X收藏"]);
+    check("变量取不到值时那一条标签整条跳过",
+      resolveSaveTags([], { site: "x", author: "" }, values, day), ["待整理", "2026-10-16", "X收藏", "X"]);
+    check("关掉自带标签后只留模板",
+      resolveSaveTags(["X", "Twitter"], { site: "x", author: "Alice" }, { ...values, keepBuiltinTags: false }, day),
+      ["待整理", "2026-10-16", "作者:Alice", "X收藏", "X"]);
+    check("{域名} 去掉 www，{年}{月} 补零",
+      resolveSaveTags([], { site: "web", website: "https://www.example.com/a" },
+        { ...base, saveTagsWeb: "{域名}, {年}-{月}" }, new Date(2026, 2, 5)), ["example.com", "2026-03"]);
+    check("不认识的变量原样保留（多半是用户想要的字面量）",
+      resolveSaveTags([], { site: "weibo" }, { ...base, saveTagsWeibo: "{未知}" }, day), ["{未知}"]);
+    check("别的站点的模板不串过来",
+      resolveSaveTags([], { site: "weibo" }, values, day), ["待整理", "2026-10-16"]);
+
+    // ---- 3. 设置的类型兜底 ----
+    const saved = await EagleSettings.update({ saveTagsX: 123, saveTagsWeibo: "长".repeat(800) });
+    check("非字符串的模板打回默认空串", saved.saveTagsX, "");
+    check("超长模板截到 500 字", saved.saveTagsWeibo.length, 500);
+
+    // ---- 4. 队列保存链路：作者从注释里取 ----
+    await EagleSettings.update({ saveTagsWeibo: "", saveTagsAll: "待整理", saveTagsX: "作者:{作者}" });
+    const queued = await dispatch({
+      type: "ENQUEUE_SAVE",
+      jobId: "tag-job",
+      payload: {
+        destination: "eagle",
+        site: "x",
+        name: "标签测试",
+        website: "https://x.com/alice/status/1",
+        sourceKey: "tag-test:1",
+        imageUrls: [`${location.origin}/tests/fixtures/square.png?tag=1`],
+        media: [],
+        // X 的注释写法：「作者：名字 (@handle)」，标签只要名字。
+        annotation: "正文\n\n作者：Alice (@alice)\n\n来源：https://x.com/alice/status/1",
+        tags: ["X", "Twitter", "#话题"]
+      }
+    });
+    check("队列保存成功", queued?.ok, true);
+    check("发给 Eagle 的标签 = 自带 + 通用 + 站点模板",
+      eagleImports.at(-1)?.tags, ["X", "Twitter", "#话题", "待整理", "作者:Alice"]);
+
+    // ---- 5. 分享图保存链路：站点标签不再写死成 X ----
+    await EagleSettings.update({ saveTagsAll: "", saveTagsX: "", saveTagsWeibo: "微博收藏, {作者}" });
+    const weibo = await dispatch({
+      type: "SAVE_GENERATED_TO_EAGLE",
+      dataUrl: TINY_PNG,
+      item: { name: "微博卡", website: "https://weibo.com/1/abc", annotation: "", site: "weibo", author: "某博主" }
+    });
+    check("微博分享图保存成功", weibo?.ok, true);
+    check("微博分享图打的是微博标签，不再是 X",
+      eagleImports.at(-1)?.tags, ["微博", "Weibo", "微博分享图", "微博收藏", "某博主"]);
+
+    await dispatch({
+      type: "SAVE_GENERATED_TO_EAGLE",
+      dataUrl: TINY_PNG,
+      item: { name: "Reddit 长图", website: "", annotation: "", site: "reddit", group: true }
+    });
+    check("Reddit 长图标「Reddit 长图」", eagleImports.at(-1)?.tags, ["Reddit", "Reddit 长图"]);
+
+    await dispatch({
+      type: "SAVE_GENERATED_TO_EAGLE",
+      dataUrl: TINY_PNG,
+      item: { name: "引用卡", website: "https://example.com/post", annotation: "", site: "web", kind: "excerpt" }
+    });
+    check("网页引用卡按摘录处理", eagleImports.at(-1)?.tags, ["网页摘录", "网页引用卡"]);
+
+    // 旧调用方（显式传 tags）仍按它传的来，模板照样追加。
+    await EagleSettings.update({ saveTagsX: "补充" });
+    await dispatch({
+      type: "SAVE_GENERATED_TO_EAGLE",
+      dataUrl: TINY_PNG,
+      item: { name: "旧调用", website: "", annotation: "", tags: ["自定义"] }
+    });
+    check("显式传 tags 的旧调用方不被改写，模板照样追加", eagleImports.at(-1)?.tags, ["自定义", "补充"]);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__failures = failures;
+    window.__done = true;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

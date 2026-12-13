@@ -1,0 +1,222 @@
+{
+  "manifest_version": 3,
+  "name": "EagleDrop",
+  "short_name": "EagleDrop",
+  "version": "1.48.0",
+  "description": "网页媒体采集器：保存图片、视频、GIF 与音频，并可把 X 推文导出为分享图片。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "clipboardWrite",
+    "contextMenus",
+    "declarativeNetRequestWithHostAccess",
+    "downloads",
+    "scripting",
+    "storage",
+    "tabs",
+    "unlimitedStorage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "EagleDrop - 采集网页媒体",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["icons/icon-128.png", "icons/mascot.webp"],
+      "matches": ["https://*/*", "http://*/*"],
+      "use_dynamic_url": true
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "settings.js",
+        "shared.js",
+        "confirm-ui.js",
+        "queue-ui.js",
+        "collector-ui.js",
+        "tweet-share-ui.js",
+        "content.js"
+      ],
+      "css": [
+        "icons.css",
+        "content.css",
+        "content-confirm.css",
+        "content-popover.css",
+        "content-buttons.css",
+        "content-share.css",
+        "content-sites.css",
+        "content-queue.css",
+        "content-collector.css",
+        "content-motion.css",
+        "picker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://weibo.com/*",
+        "https://www.weibo.com/*"
+      ],
+      "js": [
+        "settings.js",
+        "shared.js",
+        "confirm-ui.js",
+        "queue-ui.js",
+        "collector-ui.js",
+        "tweet-share-ui.js",
+        "weibo.js"
+      ],
+      "css": [
+        "icons.css",
+        "content.css",
+        "content-confirm.css",
+        "content-popover.css",
+        "content-buttons.css",
+        "content-share.css",
+        "content-sites.css",
+        "content-queue.css",
+        "content-collector.css",
+        "content-motion.css",
+        "picker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.hpoi.net/hobby/*",
+        "https://hpoi.net/hobby/*"
+      ],
+      "js": [
+        "settings.js",
+        "shared.js",
+        "confirm-ui.js",
+        "queue-ui.js",
+        "hpoi.js"
+      ],
+      "css": [
+        "icons.css",
+        "content.css",
+        "content-confirm.css",
+        "content-popover.css",
+        "content-buttons.css",
+        "content-share.css",
+        "content-sites.css",
+        "content-queue.css",
+        "content-collector.css",
+        "content-motion.css",
+        "picker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.xiaohongshu.com/*",
+        "https://xiaohongshu.com/*"
+      ],
+      "js": [
+        "settings.js",
+        "shared.js",
+        "confirm-ui.js",
+        "queue-ui.js",
+        "xiaohongshu.js"
+      ],
+      "css": [
+        "icons.css",
+        "content.css",
+        "content-confirm.css",
+        "content-popover.css",
+        "content-buttons.css",
+        "content-share.css",
+        "content-sites.css",
+        "content-queue.css",
+        "content-collector.css",
+        "content-motion.css",
+        "picker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.bilibili.com/video/*"
+      ],
+      "js": [
+        "settings.js",
+        "shared.js",
+        "confirm-ui.js",
+        "queue-ui.js",
+        "bilibili.js"
+      ],
+      "css": [
+        "icons.css",
+        "content.css",
+        "content-confirm.css",
+        "content-popover.css",
+        "content-buttons.css",
+        "content-share.css",
+        "content-sites.css",
+        "content-queue.css",
+        "content-collector.css",
+        "content-motion.css",
+        "picker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.reddit.com/*",
+        "https://sh.reddit.com/*"
+      ],
+      "js": [
+        "settings.js",
+        "shared.js",
+        "confirm-ui.js",
+        "queue-ui.js",
+        "tweet-share-ui.js",
+        "reddit.js"
+      ],
+      "css": [
+        "icons.css",
+        "content.css",
+        "content-confirm.css",
+        "content-popover.css",
+        "content-buttons.css",
+        "content-share.css",
+        "content-sites.css",
+        "content-queue.css",
+        "content-collector.css",
+        "content-motion.css",
+        "picker.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

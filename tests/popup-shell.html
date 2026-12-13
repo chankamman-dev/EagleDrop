@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>popup 结构 · 手工测试</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #dfe4ec; font: 14px/1.5 "Microsoft YaHei", sans-serif; }
+    .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+    .shell { width: 380px; border: 1px solid #b9c0cc; border-radius: 12px; background: #fff; overflow: auto; max-height: 720px; }
+    .caption { margin: 0 0 8px; font-size: 12px; font-weight: 700; color: #444; }
+    .ctrl { margin-bottom: 14px; }
+    .ctrl button { padding: 7px 11px; margin-right: 8px; border: 1px solid #b9c0cc; border-radius: 8px; background: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="ctrl">
+    <button id="online">模拟 Eagle 已连接</button>
+    <button id="offline">模拟 Eagle 未连接</button>
+    <button id="browser">模拟保存到下载目录</button>
+    <button id="withMedia">模拟多图页面（显示两个 CTA）</button>
+  </div>
+  <div class="row">
+    <div>
+      <p class="caption">popup（380px）</p>
+      <div class="shell" id="shell"><!--POPUP_BODY--></div>
+    </div>
+  </div>
+
+  <script>
+    // ---- chrome / 扩展环境桩 ----
+    const localStore = {};
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async () => ({ ok: true, queue: [] }),
+        onMessage: { addListener() {} },
+        openOptionsPage() { console.log("openOptionsPage"); },
+        lastError: null
+      },
+      tabs: {
+        query: async () => ([{ id: 1, url: "https://x.com/someone/status/123" }]),
+        sendMessage: async () => ({ ok: true })
+      },
+      storage: {
+        local: {
+          get: async (key) => ({ [key]: localStore[key] }),
+          set: async (obj) => { Object.assign(localStore, obj); }
+        }
+      },
+      scripting: { insertCSS: async () => {}, executeScript: async () => {} },
+      downloads: { showDefaultFolder() {} }
+    };
+    globalThis.EagleSettings = {
+      ready: Promise.resolve({ saveDestination: "eagle", motionMode: "full", stitchPreset: "compact", xTextMode: "translated", confirmBeforeSave: false }),
+      get: () => ({ saveDestination: "eagle", motionMode: "full", stitchPreset: "compact", xTextMode: "translated", confirmBeforeSave: false }),
+      update: async () => {},
+      subscribe() { return () => {}; }
+    };
+  </script>
+  <script src="../shared.js"></script>
+  <script src="../popup.js"></script>
+  <script>
+    const q = (s) => document.querySelector(s);
+    document.querySelector("#online").addEventListener("click", () => {
+      q("#eagleState").className = "connection-chip online";
+      q("#eagleStateText").textContent = "已连接";
+      q("#connectionNotice").hidden = true;
+    });
+    document.querySelector("#offline").addEventListener("click", () => {
+      q("#eagleState").className = "connection-chip offline";
+      q("#eagleStateText").textContent = "未连接";
+      q("#connectionNotice").textContent = "Eagle 未连接。请先启动 Eagle，或在设置中检查端口（默认 41595）。";
+      q("#connectionNotice").hidden = false;
+    });
+    document.querySelector("#browser").addEventListener("click", () => {
+      q("#eagleState").className = "connection-chip online";
+      q("#eagleStateText").textContent = "下载目录";
+      q("#connectionNotice").hidden = true;
+    });
+    document.querySelector("#withMedia").addEventListener("click", () => {
+      q("#saveControls").hidden = false;
+      q("#saveModeSelect").replaceChildren(...["拼接为长图", "分别保存 4 张", "生成推文分享图"].map((t) => {
+        const o = document.createElement("option"); o.textContent = t; return o;
+      }));
+      q("#saveModeDescription").textContent = "把这条推文的 4 张图纵向拼成一张长图。";
+      q("#pickImagesButton").hidden = false;
+      q("#pickImagesLabel").textContent = "选择要保存的图片…（共 4 张）";
+      q("#saveButton").disabled = false;
+      q("#saveButton").querySelector(".primary-label").textContent = "保存当前页面媒体";
+      q("#scanPageButton").hidden = false;
+    });
+  </script>
+</body>
+</html>

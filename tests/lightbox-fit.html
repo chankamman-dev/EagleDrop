@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>大图预览适配 · 手工测试</title>
+  <!-- plan 009：content.css 已拆分，顺序必须与 manifest 一致 -->
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-confirm.css">
+<link rel="stylesheet" href="../content-popover.css">
+<link rel="stylesheet" href="../content-buttons.css">
+<link rel="stylesheet" href="../content-share.css">
+<link rel="stylesheet" href="../content-sites.css">
+<link rel="stylesheet" href="../content-queue.css">
+<link rel="stylesheet" href="../content-collector.css">
+<link rel="stylesheet" href="../content-motion.css">
+  <style>
+    body { margin: 0; font: 14px/1.5 "Microsoft YaHei", sans-serif; background: #eef1f6; }
+    .bar { position: fixed; z-index: 2147483647; top: 8px; left: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .bar button { padding: 6px 10px; border: 1px solid #ccd; border-radius: 8px; background: #fff; cursor: pointer; font-size: 12px; }
+    #report { position: fixed; z-index: 2147483647; right: 8px; bottom: 8px; max-width: 430px; padding: 10px; border-radius: 8px; background: rgba(255,255,255,.96); font: 11px/1.55 monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <button data-w="1260" data-h="1890">竖图 1260×1890（用户报告）</button>
+    <button data-w="900" data-h="4000">超长图 900×4000</button>
+    <button data-w="1920" data-h="1080">横图 1920×1080</button>
+    <button data-w="400" data-h="300">小图 400×300</button>
+    <button id="close">关闭</button>
+  </div>
+  <div id="report">点上面任一按钮</div>
+
+  <script>
+    function makeImage(w, h) {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '">'
+        + '<rect width="' + w + '" height="' + h + '" fill="#6757f5"/>'
+        + '<rect x="0" y="0" width="' + w + '" height="70" fill="#22c55e"/>'
+        + '<rect x="0" y="' + (h - 70) + '" width="' + w + '" height="70" fill="#ef4444"/>'
+        + '<text x="' + (w / 2) + '" y="' + (h / 2) + '" font-size="' + Math.round(w / 8) + '" fill="#fff" text-anchor="middle">' + w + '×' + h + '</text>'
+        + '<text x="' + (w / 2) + '" y="50" font-size="40" fill="#053" text-anchor="middle">顶部边缘</text>'
+        + '<text x="' + (w / 2) + '" y="' + (h - 22) + '" font-size="40" fill="#500" text-anchor="middle">底部边缘</text>'
+        + '</svg>';
+      return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+    }
+
+    // 复刻 collector-ui.js 里灯箱的真实 DOM 结构
+    function openLightbox(w, h) {
+      document.querySelectorAll(".eagle-collector-lightbox").forEach((n) => n.remove());
+      const root = document.createElement("div");
+      root.className = "eagle-collector-lightbox";
+      const backdrop = document.createElement("div");
+      backdrop.className = "eagle-collector-lightbox-backdrop";
+      const stage = document.createElement("div");
+      stage.className = "eagle-collector-lightbox-stage";
+      const image = document.createElement("img");
+      image.alt = "";
+      const hint = document.createElement("span");
+      hint.className = "eagle-collector-lightbox-hint";
+      hint.hidden = true;
+      stage.append(image, hint);
+      const prev = document.createElement("button");
+      prev.className = "eagle-collector-lightbox-nav is-prev";
+      prev.textContent = "‹";
+      const next = document.createElement("button");
+      next.className = "eagle-collector-lightbox-nav is-next";
+      next.textContent = "›";
+      const bar = document.createElement("div");
+      bar.className = "eagle-collector-lightbox-bar";
+      const caption = document.createElement("div");
+      caption.className = "eagle-collector-lightbox-caption";
+      const t = document.createElement("strong");
+      t.textContent = "这是一条比较长的推文正文标题，用来撑开说明行的高度";
+      const m = document.createElement("small");
+      m.textContent = w + "×" + h + " · @someone · JPG · 1.9 MB · 第 1/4 个媒体 · 1/7";
+      caption.append(t, m);
+      const actions = document.createElement("div");
+      actions.className = "eagle-collector-lightbox-actions";
+      ["已选择", "打开原页"].forEach((label, i) => {
+        const b = document.createElement("button");
+        b.className = i === 0 ? "eagle-collector-lightbox-pick is-active" : "eagle-collector-lightbox-source";
+        b.textContent = label;
+        actions.append(b);
+      });
+      const close = document.createElement("button");
+      close.className = "eagle-collector-lightbox-close";
+      close.textContent = "×";
+      actions.append(close);
+      bar.append(caption, actions);
+      root.append(backdrop, stage, prev, next, bar);
+      document.body.append(root);
+
+      image.addEventListener("load", () => report(w, h, stage, image, bar));
+      image.src = makeImage(w, h);
+      close.addEventListener("click", () => root.remove());
+    }
+
+    function report(w, h, stage, image, bar) {
+      const sr = stage.getBoundingClientRect();
+      const ir = image.getBoundingClientRect();
+      const br = bar.getBoundingClientRect();
+      const cs = getComputedStyle(stage);
+      const innerW = sr.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const innerH = sr.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const fitsW = ir.width <= innerW + 1;
+      const fitsH = ir.height <= innerH + 1;
+      const topVisible = ir.top >= -1;
+      const notUnderBar = ir.bottom <= br.top + 1;
+      const ok = fitsW && fitsH && topVisible && notUnderBar;
+      globalThis.__lastReport = { w, h, innerW: Math.round(innerW), innerH: Math.round(innerH),
+        renderW: Math.round(ir.width), renderH: Math.round(ir.height),
+        top: Math.round(ir.top), bottom: Math.round(ir.bottom), barTop: Math.round(br.top), ok };
+      document.querySelector("#report").textContent =
+        "源图 " + w + "×" + h + "\n"
+        + "舞台可用区 " + Math.round(innerW) + "×" + Math.round(innerH) + "\n"
+        + "实际渲染 " + Math.round(ir.width) + "×" + Math.round(ir.height) + "\n"
+        + "图顶 y=" + Math.round(ir.top) + "  图底 y=" + Math.round(ir.bottom) + "  说明栏顶 y=" + Math.round(br.top) + "\n"
+        + "宽度未溢出: " + fitsW + "\n高度未溢出: " + fitsH + "\n"
+        + "顶部可见: " + topVisible + "\n未被说明栏盖住: " + notUnderBar + "\n"
+        + ">>> " + (ok ? "通过 ✓ 整图可见" : "失败 ✗ 图片被裁切");
+    }
+
+    document.querySelectorAll(".bar button[data-w]").forEach((b) => {
+      b.addEventListener("click", () => openLightbox(Number(b.dataset.w), Number(b.dataset.h)));
+    });
+    document.querySelector("#close").addEventListener("click", () => {
+      document.querySelectorAll(".eagle-collector-lightbox").forEach((n) => n.remove());
+    });
+    globalThis.__open = openLightbox;
+  </script>
+</body>
+</html>

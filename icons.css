@@ -1,0 +1,97 @@
+.eagle-save-mark,
+.eagle-status-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.eagle-save-mark > *,
+.eagle-status-mark > * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.eagle-save-success,
+.eagle-save-error,
+.eagle-status-busy,
+.eagle-status-success,
+.eagle-status-error {
+  display: none;
+}
+
+.eagle-save-mark[data-save-state="busy"] .primary-drop {
+  animation: eagle-icon-drop .9s cubic-bezier(.45, 0, .2, 1) infinite;
+}
+
+.eagle-save-mark[data-save-state="busy"] .primary-tray {
+  animation: eagle-icon-tray .9s var(--eagle-ease-out) infinite;
+}
+
+.eagle-save-mark[data-save-state="success"] .eagle-save-default,
+.eagle-save-mark[data-save-state="error"] .eagle-save-default,
+.eagle-status-mark:not([data-status-state="idle"]) .eagle-status-idle {
+  display: none;
+}
+
+.eagle-save-mark[data-save-state="success"] .eagle-save-success,
+.eagle-save-mark[data-save-state="error"] .eagle-save-error,
+.eagle-status-mark[data-status-state="busy"] .eagle-status-busy,
+.eagle-status-mark[data-status-state="success"] .eagle-status-success,
+.eagle-status-mark[data-status-state="error"] .eagle-status-error {
+  display: initial;
+}
+
+.eagle-save-mark[data-save-state="success"] .eagle-save-success,
+.eagle-status-mark[data-status-state="success"] .eagle-status-success {
+  stroke-dasharray: 24;
+  animation: eagle-icon-check 420ms var(--eagle-ease-out) both;
+}
+
+.eagle-save-mark[data-save-state="error"] .eagle-save-error,
+.eagle-status-mark[data-status-state="error"] .eagle-status-error {
+  animation: eagle-icon-error 320ms cubic-bezier(.36, .07, .19, .97) both;
+}
+
+.eagle-status-mark[data-status-state="busy"] circle:nth-child(1) { animation: eagle-icon-dot 900ms ease-in-out 0ms infinite; }
+.eagle-status-mark[data-status-state="busy"] circle:nth-child(2) { animation: eagle-icon-dot 900ms ease-in-out 130ms infinite; }
+.eagle-status-mark[data-status-state="busy"] circle:nth-child(3) { animation: eagle-icon-dot 900ms ease-in-out 260ms infinite; }
+
+@keyframes eagle-icon-drop {
+  0% { transform: translateY(-1px); opacity: .55; }
+  60% { transform: translateY(2px); opacity: 1; }
+  100% { transform: translateY(3px) scaleY(.7); opacity: 0; }
+}
+
+@keyframes eagle-icon-tray {
+  0%, 55%, 100% { transform: scale(1); }
+  72% { transform: scale(1.06, .88); }
+}
+
+@keyframes eagle-icon-check {
+  from { stroke-dashoffset: 24; opacity: .4; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes eagle-icon-error {
+  0%, 100% { transform: translateX(0); }
+  35% { transform: translateX(-1.5px); }
+  70% { transform: translateX(1.5px); }
+}
+
+@keyframes eagle-icon-dot {
+  0%, 65%, 100% { transform: translateY(0) scale(.75); opacity: .45; }
+  32% { transform: translateY(-2px) scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eagle-save-mark *,
+  .eagle-status-mark * {
+    animation: none !important;
+  }
+}

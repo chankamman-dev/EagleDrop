@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>引用卡片与代码块排版测试（plan 019）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 260px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">网页引用卡与代码块（019）</h1>
+<div class="row">
+  <div id="cards" class="row"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  import { splitCodeBlocks } from "../background.js";
+
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const base = {
+    statusId: "9401", authorName: "排版测试", handle: "@code", verified: false,
+    website: "https://x.com/code/status/9401",
+    datetime: new Date("2026-08-14T12:00:00+08:00").toISOString(),
+    metrics: { replies: "4", reposts: "16", likes: "212", views: "3.6万" }
+  };
+  async function render(overrideCard, overrides) {
+    const r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: { ...base, ...overrideCard }, overrides });
+    if (!r?.ok) throw new Error("渲染失败: " + (r?.error || "无响应"));
+    return r;
+  }
+  async function pixels(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    return { x, w: img.naturalWidth, h: img.naturalHeight };
+  }
+  function addFigure(caption, dataUrl) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+  const lum = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+  // 某个矩形区域里的非纯白像素数。用来判断"这块地方有没有画东西"，
+  // 判定依据是像素，与渲染时用的坐标无关。
+  function inkIn(p, x0, y0, x1, y1, threshold = 250) {
+    let n = 0;
+    for (let y = y0; y < y1; y += 2) {
+      for (let x = x0; x < x1; x += 2) {
+        if (lum(p.x.getImageData(x, y, 1, 1).data) < threshold) n += 1;
+      }
+    }
+    return n;
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      shareExportScale: 1, shareFormat: "png", shareTheme: "light",
+      shareBackground: "gradient", shareAspect: "auto", shareBodyFontSize: 36,
+      showShareMetrics: true, showShareTranslationLabel: true,
+      showShareWatermark: false, showShareQrCode: false
+    });
+
+    // ---- 1. splitCodeBlocks 纯函数 ----
+    check("没有围栏时返回单个文本段",
+      splitCodeBlocks("普通正文"), [{ code: false, text: "普通正文" }]);
+    check("一对围栏切成三段中的两段（前后空串被丢掉）",
+      splitCodeBlocks("前\n```\ncode\n```\n后").map((p) => p.code), [false, true, false]);
+    check("语言标注不进正文",
+      splitCodeBlocks("```js\nconst a = 1;\n```")[0].text, "const a = 1;");
+    check("代码段保留前导缩进",
+      splitCodeBlocks("```\n    indented\n```")[0].text, "    indented");
+    // 只开不闭时最后一段仍按代码处理——用户意图明确，按正文画会把缩进吃掉。
+    check("围栏数为奇数时末段仍是代码",
+      splitCodeBlocks("前\n```\ncode").map((p) => p.code), [false, true]);
+    check("空正文不报错", splitCodeBlocks("").length, 1);
+
+    // ---- 2. 无围栏的正文零回归 ----
+    // 这条只保证"改造没把普通正文弄坏"。真正的逐像素零回归由
+    // tests/render-sample.js 出图 + md5 比对负责，那个覆盖面更宽。
+    const plainText = "这段正文里没有任何围栏，排版必须与 019 之前完全一致。"
+      + "为了越过 620px 的画布下限，这里再补一句让它换到第三行以上，"
+      + "否则高度差会被下限吃掉。";
+    const plain = await render({ text: plainText });
+    check("无围栏正文正常渲染", plain.width, 1080);
+
+    // ---- 3. 代码块画了底色 ----
+    // 代码块底色是 theme.surfaceSubtle（浅灰），卡片是纯白。
+    // 同一段文字，一次带围栏一次不带，量正文区里"比纯白暗、又比文字亮"的像素数：
+    // 带围栏的那张必须多出一大片——那就是底板。
+    const codeText = "说明：\n```\nif (a) {\n    return b;\n}\n```\n结束。";
+    const flatText = "说明：\nif (a) {\n    return b;\n}\n结束。";
+    const withCode = await render({ text: codeText });
+    const withoutCode = await render({ text: flatText });
+    addFigure("带围栏", withCode.dataUrl);
+    addFigure("同样文字无围栏", withoutCode.dataUrl);
+    const pc = await pixels(withCode.dataUrl);
+    const pf = await pixels(withoutCode.dataUrl);
+    // 只数「浅灰」：亮度落在 235–249 之间，排除文字（很暗）与卡片白底（250+）。
+    const softPixels = (p) => {
+      let n = 0;
+      for (let y = 200; y < Math.min(p.h - 200, 700); y += 2) {
+        for (let x = 120; x < p.w - 120; x += 2) {
+          const v = lum(p.x.getImageData(x, y, 1, 1).data);
+          if (v >= 235 && v < 250) n += 1;
+        }
+      }
+      return n;
+    };
+    const softWith = softPixels(pc);
+    const softWithout = softPixels(pf);
+    say(`浅灰像素：带围栏 ${softWith}，无围栏 ${softWithout}`);
+    check("代码块画了浅色底板", softWith > softWithout + 2000, true);
+
+    // ---- 4. 超宽代码行截断而不是折行 ----
+    // 一行超长代码：折行会变成两行、卡片更高；截断则只占一行。
+    // ⚠️ 前后必须垫足够长的正文让卡片自然高度越过 620px 的画布下限，
+    // 否则两边都被夹成 620、差值恒为 0，这条断言就是空转（README 里那个坑）。
+    const padText = "下面这段代码用来验证超宽行的处理方式。这里要垫足够多的字，"
+      + "让卡片的自然高度越过 620px 的画布下限，否则高度差会被下限吃掉，"
+      + "无论折行还是截断都量不出区别。再补一行确保换到第三行以上。\n";
+    const longOne = await render({
+      text: padText + "```\nconst x = someVeryLongFunctionName(alpha, beta, gamma, delta, epsilon, zeta, eta);\n```"
+    });
+    const shortOne = await render({ text: padText + "```\nconst x = 1;\n```" });
+    say(`单行代码卡高：超长 ${longOne.height}，短 ${shortOne.height}（下限 620）`);
+    check("两张卡都越过了画布下限（断言没有空转）", longOne.height > 620 && shortOne.height > 620, true);
+    check("超宽代码行不折行（高度与短行一致）", longOne.height, shortOne.height);
+
+    // ---- 5. 围栏前后的空行不会撑出空档 ----
+    // "文字\n\n```code```\n\n文字" 里的空行是 Markdown 语法要求，不是作者要的空行。
+    const tight = await render({ text: "上文\n```\ncode\n```\n下文" });
+    const loose = await render({ text: "上文\n\n```\ncode\n```\n\n下文" });
+    say(`围栏前后空行：紧凑 ${tight.height}，带空行 ${loose.height}`);
+    check("围栏前后的换行不额外撑高卡片", loose.height, tight.height);
+
+    // ---- 6. 网页引用卡：没有头像、没有 X logo ----
+    const tweet = await render({ text: plainText });
+    const excerpt = await render({
+      kind: "excerpt",
+      authorName: "一篇很长的网页标题用来验证会不会被正确截断处理",
+      handle: "blog.example.com",
+      text: plainText,
+      metrics: {}
+    });
+    addFigure("推文卡", tweet.dataUrl);
+    addFigure("网页引用卡", excerpt.dataUrl);
+    const pt = await pixels(tweet.dataUrl);
+    const pe = await pixels(excerpt.dataUrl);
+    // 头像窗口要**避开两侧**：左边 108–114 是引用卡的竖色条，右边 136 起是标题文字。
+    // 取中间这条 116–134，推文卡上它落在头像内部，引用卡上应当是空白。
+    // 第一版直接取 110–196，把标题圈了进去，引用卡量到 403 墨量看着像"画了头像"。
+    const avatarInkTweet = inkIn(pt, 116, 116, 134, 190);
+    const avatarInkExcerpt = inkIn(pe, 116, 116, 134, 190);
+    say(`头像窗口墨量：推文 ${avatarInkTweet}，引用卡 ${avatarInkExcerpt}`);
+    check("推文卡画了头像（探针有效）", avatarInkTweet > 80, true);
+    check("引用卡不画头像", avatarInkExcerpt, 0);
+
+    // X logo 在内容区右上角。引用卡不该有——它跟 X 没关系。
+    const logoInkTweet = inkIn(pt, 930, 130, 976, 176);
+    const logoInkExcerpt = inkIn(pe, 930, 130, 976, 176);
+    say(`右上角墨量：推文 ${logoInkTweet}，引用卡 ${logoInkExcerpt}`);
+    // logo 是细笔画的矢量 X，529 个采样点里只压到 ~99 个，阈值别定太高。
+    check("推文卡画了 X logo（探针有效）", logoInkTweet > 50, true);
+    check("引用卡不画 X logo", logoInkExcerpt, 0);
+
+    // ---- 7. 引用卡不画统计栏 ----
+    // 网页没有互动数据。就算调用方硬塞 metrics，也不该出现在卡片上——
+    // 这里不塞，只确认开关互动数据对引用卡的高度没有影响。
+    const excerptMetricsOn = await render({ kind: "excerpt", handle: "b.com", text: plainText, metrics: {} });
+    await EagleSettings.update({ showShareMetrics: false });
+    const excerptMetricsOff = await render({ kind: "excerpt", handle: "b.com", text: plainText, metrics: {} });
+    await EagleSettings.update({ showShareMetrics: true });
+    check("引用卡没有统计栏可开关", excerptMetricsOn.height, excerptMetricsOff.height);
+
+    // ---- 8. kind 缺省不落进 excerpt 分支 ----
+    check("不带 kind 时仍走推文路径（头像还在）",
+      inkIn(await pixels((await render({ text: plainText })).dataUrl), 110, 110, 196, 196) > 500, true);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+
+  run().catch((error) => {
+    say(`FAIL  运行异常：${error?.stack || error}`, "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

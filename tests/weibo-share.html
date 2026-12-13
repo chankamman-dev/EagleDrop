@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>微博分享图测试（提取 · 站点标识 · 评论识别）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 260px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  /* 假 DOM 不参与观感，但**不能 display:none**——勾选浮层要量 getBoundingClientRect。 */
+  #stage { position: absolute; left: -9999px; top: 0; width: 600px; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">微博分享图</h1>
+<div id="stage"></div>
+<div class="row">
+  <div id="cards" class="row"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script src="../queue-ui.js"></script>
+<script src="../tweet-share-ui.js"></script>
+<script src="../weibo.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const stage = document.querySelector("#stage");
+  const lum = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+  async function pixels(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    return { x, w: img.naturalWidth, h: img.naturalHeight };
+  }
+  function inkIn(p, x0, y0, x1, y1, threshold = 250) {
+    let n = 0;
+    for (let y = y0; y < y1; y += 2) {
+      for (let x = x0; x < x1; x += 2) if (lum(p.x.getImageData(x, y, 1, 1).data) < threshold) n += 1;
+    }
+    return n;
+  }
+  function addFigure(caption, dataUrl) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+
+  // 按 weibo.js 依赖的结构搭一条假微博：header 里作者链接 + 头像，
+  // 正文在 .wbpro-feed-ogText，底部 footer 是「转发 N 评论 N 赞 N」。
+  function buildArticle({ uid = "1234567890", postId = "PabcDEF12", text = "正文内容", metrics = true } = {}) {
+    const article = document.createElement("article");
+    const header = document.createElement("header");
+    const avatar = document.createElement("img");
+    avatar.src = "https://tvax1.sinaimg.cn/crop.0.0.512.512.180/abc.jpg";
+    const authorLink = document.createElement("a");
+    authorLink.setAttribute("href", `/u/${uid}`);
+    authorLink.textContent = "微博测试账号";
+    const permalink = document.createElement("a");
+    // 必须是**绝对地址**：parseStatusHref 会校验 hostname 是不是 weibo.com，
+    // 相对路径在测试页里会解析成 127.0.0.1，findArticle 直接找不到。
+    permalink.setAttribute("href", `https://weibo.com/${uid}/${postId}`);
+    permalink.textContent = "8月15日 11:00";
+    header.append(avatar, authorLink, permalink);
+    const body = document.createElement("div");
+    body.className = "wbpro-feed-ogText";
+    body.textContent = text;
+    const footer = document.createElement("footer");
+    footer.textContent = metrics ? "转发 128 评论 64 赞 1902" : "转发 评论 赞";
+    article.append(header, body, footer);
+    return article;
+  }
+
+  function buildComment(uid, name, text) {
+    const wrap = document.createElement("div");
+    wrap.className = "comment-item";
+    const avatar = document.createElement("img");
+    avatar.src = "https://tvax2.sinaimg.cn/crop.0.0.180.180.50/xyz.jpg";
+    const link = document.createElement("a");
+    link.setAttribute("href", `/u/${uid}`);
+    link.textContent = name;
+    const body = document.createElement("span");
+    body.textContent = `：${text}`;
+    wrap.append(avatar, link, body);
+    return wrap;
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      shareExportScale: 1, shareFormat: "png", shareTheme: "light",
+      shareBackground: "gradient", shareAspect: "auto", shareBodyFontSize: 36,
+      showShareMetrics: true, showShareWatermark: false, showShareQrCode: false
+    });
+    const api = globalThis.EagleWeiboDebug;
+    if (!api?.buildShareCard) throw new Error("weibo.js 没有挂出 EagleWeiboDebug");
+
+    // ---- 1. 互动数据按中文标签解析，不认 class ----
+    const withMetrics = buildArticle({});
+    stage.replaceChildren(withMetrics);
+    check("解析出转发/评论/赞", api.getPostMetrics(withMetrics),
+      { reposts: "128", replies: "64", likes: "1902" });
+    const noMetrics = buildArticle({ metrics: false });
+    stage.replaceChildren(noMetrics);
+    // 微博在没有数据时只显示标签不显示数字，此时必须留空，卡片才不会画出空统计栏。
+    check("没有数字时留空而不是 0", api.getPostMetrics(noMetrics),
+      { reposts: "", replies: "", likes: "" });
+
+    // ---- 2. 正文与头像 ----
+    const article = buildArticle({ text: "微博正文测试内容 展开" });
+    stage.replaceChildren(article);
+    check("正文去掉了尾部的「展开」", api.getPostText(article), "微博正文测试内容");
+    check("头像取的是 sinaimg 的图",
+      /sinaimg\.cn/.test(api.getAvatarUrl(article)), true);
+
+    // ---- 3. 组装出来的卡片 ----
+    stage.replaceChildren(buildArticle({ text: "组装测试" }));
+    const card = await api.buildShareCard("PabcDEF12");
+    check("卡片标出站点为微博", card.site, "weibo");
+    check("作者名取自 header 的用户链接", card.authorName, "微博测试账号");
+    check("handle 用 uid 顶上（微博没有 @handle）", card.handle, "weibo.com/u/1234567890");
+    check("来源链接是这条微博的固定地址", card.website, "https://weibo.com/1234567890/PabcDEF12");
+    check("纯文字微博也能出卡片（不要求有媒体）", card.text, "组装测试");
+    check("没有引用卡", card.quotedTweet, null);
+
+    // ---- 4. 站点标识：微博卡右上角不是 X ----
+    const long = "这段正文要足够长，好让卡片的自然高度越过 620px 的画布下限，"
+      + "否则按几何取的探针窗口会整体偏掉，量出来的结果不可信。再补一句凑到第三行。";
+    const weiboShot = await dispatch({ type: "RENDER_TWEET_SHARE_CARD",
+      card: { ...card, text: long } });
+    const xShot = await dispatch({ type: "RENDER_TWEET_SHARE_CARD",
+      card: { ...card, site: "x", text: long } });
+    check("微博卡渲染成功", weiboShot?.ok, true);
+    addFigure("微博卡", weiboShot.dataUrl);
+    addFigure("同内容的 X 卡", xShot.dataUrl);
+    const pw = await pixels(weiboShot.dataUrl);
+    const px = await pixels(xShot.dataUrl);
+    // 右上角标识区：两张图都该有墨，但**形状不同**——用墨量差异证明换了图形。
+    // 判定依据是像素，不是渲染时用的坐标。
+    const logoW = inkIn(pw, 926, 126, 980, 180);
+    const logoX = inkIn(px, 926, 126, 980, 180);
+    say(`右上角墨量：微博 ${logoW}，X ${logoX}`);
+    check("微博卡右上角画了标识", logoW > 60, true);
+    check("X 卡右上角也画了标识（探针有效）", logoX > 60, true);
+    check("两者不是同一个图形", logoW !== logoX, true);
+
+    // ---- 5. 文件名按站点走 ----
+    say(`微博卡文件名：${weiboShot.filename}`);
+    check("文件名标的是微博分享图", /微博分享图/.test(weiboShot.filename), true);
+    check("X 卡仍标推文分享图", /推文分享图/.test(xShot.filename), true);
+
+    // ---- 6. 评论识别 ----
+    // 详情页布局：主微博 article + 若干条评论。评论识别只认结构特征，不认 class。
+    const main = buildArticle({ text: "主微博" });
+    const comments = [
+      buildComment("2001", "评论者甲", "第一条评论"),
+      buildComment("2002", "评论者乙", "第二条评论"),
+      buildComment("2003", "评论者丙", "第三条评论")
+    ];
+    stage.replaceChildren(main, ...comments);
+    const found = api.findCommentNodes("PabcDEF12");
+    say(`识别到评论 ${found.length} 条`);
+    check("三条评论都识别到", found.length, 3);
+    // 主微博自己**不能**被当成评论——它在 article 里，是被排除的那一类。
+    check("主微博没有被算成评论", found.some((node) => node.tagName === "ARTICLE"), false);
+    check("识别顺序就是页面顺序",
+      found.map((node) => node.querySelector("a").textContent),
+      ["评论者甲", "评论者乙", "评论者丙"]);
+
+    const commentCard = api.commentCardFrom(found[0], 0);
+    check("评论卡取到作者", commentCard.authorName, "评论者甲");
+    check("评论卡正文去掉了开头的作者名与冒号", commentCard.text, "第一条评论");
+    // 微博评论没有独立可访问地址，硬塞主贴链接会让每张卡画出同一个二维码。
+    check("评论卡不带来源链接", commentCard.website, "");
+    check("评论卡也标微博站点", commentCard.site, "weibo");
+
+    // ---- 7. 勾选浮层的 key 要稳定（1.47.0：以前用下标，评论一加载勾选就错位）----
+    // 组装、顺序与回收由 tests/picker-recycle.html 覆盖，这里只管 key。
+    const keys = found.map((node) => api.commentKey(node));
+    check("三条评论的 key 互不相同", new Set(keys).size, 3);
+    check("同一条评论重建成新元素后 key 不变", api.commentKey(found[0].cloneNode(true)), keys[0]);
+    // 整块文字里带着相对时间与点赞数，重建时会变——它们不能影响 key。
+    const aged = found[0].cloneNode(true);
+    aged.append(" 5分钟前 赞 12");
+    const older = found[0].cloneNode(true);
+    older.append(" 7分钟前 赞 30");
+    check("相对时间与点赞数变了，key 不变", api.commentKey(aged), api.commentKey(older));
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+
+  run().catch((error) => {
+    say(`FAIL  运行异常：${error?.stack || error}`, "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

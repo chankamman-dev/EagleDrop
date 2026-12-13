@@ -1,0 +1,1054 @@
+/* content-collector.css — 页面媒体采集面板与大图预览灯箱（.eagle-collector-*）。
+
+   配色来自 content.css，与弹窗和设置页共用。
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+/* ---------- 当前页面媒体采集 ---------- */
+
+.eagle-collector-panel {
+  --collector-bg: var(--eagle-sky);
+  --collector-card: var(--eagle-paper);
+  --collector-soft: var(--eagle-cloud);
+  --collector-border: var(--eagle-edge);
+  --collector-text: var(--eagle-ink);
+  --collector-muted: var(--eagle-subtle);
+  --collector-accent: var(--eagle-accent);
+  --collector-accent-soft: var(--eagle-accent-soft);
+  /* 高频交互统一用这条标准强 ease-out，不带超冲（plan 003）。 */
+  --collector-ease-out: var(--eagle-ease-out);
+  position: fixed;
+  z-index: 2147483646;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: min(390px, calc(100vw - 24px));
+  display: grid;
+  /* 固定单列，避免任何一行的 max-content 宽度把整个面板撑出可视范围。 */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  border: 1px solid var(--collector-border);
+  border-radius: var(--eagle-radius-lg);
+  background: var(--collector-bg);
+  box-shadow: var(--eagle-shadow-lg), 0 4px 18px rgba(18, 23, 38, .08);
+  color: var(--collector-text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  opacity: 0;
+  transform: translateX(calc(100% + 32px)) scale(.975);
+  transform-origin: right center;
+  /* 退场（基态）：位移 260ms，透明度延后 60ms 起步，让"滑出"真的看得见。
+     此前 opacity 180ms 就归零、transform 却要 440ms，用户只看到原地淡出——
+     面板从右边滑进来却在原处消失，空间叙事对不上。
+     进场的 transition 写在 .is-open 上，两个方向因此可以有不同时长；
+     退场比进场快是对的（慢在用户决策处，快在系统响应处）。 */
+  transition: opacity 200ms ease 60ms, transform 260ms var(--eagle-ease-drawer);
+  isolation: isolate;
+}
+
+.eagle-collector-panel.eagle-theme-dark { color-scheme: dark; }
+.eagle-collector-panel, .eagle-collector-panel * { box-sizing: border-box; }
+.eagle-collector-panel button:focus-visible {
+  outline: 2px solid var(--collector-accent);
+  outline-offset: 2px;
+}
+.eagle-collector-panel button svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  pointer-events: none;
+}
+
+.eagle-collector-panel.is-open {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  /* 进场：位移 440ms 保持原有手感，透明度快速跟上。 */
+  transition: opacity 180ms ease, transform 440ms var(--eagle-ease-drawer);
+}
+
+.eagle-collector-panel button,
+.eagle-collector-panel select,
+.eagle-collector-panel input {
+  box-sizing: border-box;
+  font-family: inherit;
+  line-height: 1.4;
+}
+
+.eagle-collector-panel > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: static;
+  padding: 15px 16px 12px;
+  background: linear-gradient(114deg, var(--collector-accent-soft), var(--collector-bg) 76%, var(--eagle-mint));
+}
+
+.eagle-collector-panel > header > img {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  filter: drop-shadow(0 4px 6px rgba(53,50,146,.14));
+}
+
+.eagle-collector-panel > header > div {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  margin-left: 2px;
+}
+
+.eagle-collector-panel > header span {
+  overflow: hidden;
+  color: var(--collector-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-collector-panel h2 {
+  margin: 0;
+  flex: 0 0 auto;
+  color: var(--collector-text);
+  font: 760 17px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  letter-spacing: -.02em;
+}
+
+.eagle-collector-close,
+.eagle-collector-refresh,
+.eagle-collector-toggle,
+.eagle-collector-view,
+.eagle-collector-save {
+  border: 0;
+  cursor: pointer;
+}
+
+.eagle-collector-close, .eagle-collector-refresh {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  place-items: center;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--collector-card);
+  color: var(--collector-muted);
+  transition: color 150ms ease, background 150ms ease, transform 160ms var(--collector-ease-out);
+}
+
+.eagle-collector-close:hover, .eagle-collector-refresh:hover {
+  background: var(--collector-accent-soft);
+  color: var(--collector-accent);
+}
+
+.eagle-collector-controls { padding: 10px 14px 0; }
+
+/* 分段筛选：一次点击切换，并直接暴露各类条数。 */
+.eagle-collector-filters {
+  display: flex;
+  min-width: 0;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--collector-soft);
+  flex-wrap: wrap;
+}
+
+.eagle-collector-chip {
+  display: flex;
+  min-width: 0;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 7px 5px;
+  border: 0;
+  border-radius: var(--eagle-radius-xs);
+  background: var(--collector-soft);
+  color: var(--collector-muted);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease, transform 160ms var(--collector-ease-out);
+}
+
+.eagle-collector-chip b {
+  font-size: 10px;
+  font-weight: 760;
+  opacity: .72;
+}
+
+.eagle-collector-chip:hover:not(:disabled) {
+  color: var(--collector-text);
+}
+
+.eagle-collector-chip.is-active {
+  background: var(--collector-card);
+  box-shadow: 0 2px 6px rgba(31, 37, 94, .09);
+  color: var(--collector-accent);
+}
+
+.eagle-collector-chip.is-empty:not(.is-active) {
+  opacity: .5;
+}
+
+.eagle-collector-chip:disabled {
+  cursor: wait;
+  opacity: .5;
+}
+
+/* provider 声明不产出该类型时整条筛选隐藏，不留一个永远为 0 的死按钮。 */
+.eagle-collector-chip[hidden] {
+  display: none;
+}
+
+.eagle-collector-toggle,
+.eagle-collector-view {
+  border-radius: var(--eagle-radius-sm);
+  background: transparent;
+  color: var(--collector-accent);
+  font-size: 11px;
+  font-weight: 720;
+}
+
+.eagle-collector-refresh.is-busy svg {
+  animation: eagle-collector-spin 900ms linear infinite;
+}
+
+@keyframes eagle-collector-spin {
+  to { transform: rotate(360deg); }
+}
+
+.eagle-collector-refresh:hover,
+.eagle-collector-toggle:hover,
+.eagle-collector-view:hover {
+  filter: brightness(.96);
+}
+
+.eagle-collector-refresh:disabled,
+.eagle-collector-toggle:disabled,
+.eagle-collector-view:disabled {
+  cursor: wait;
+  opacity: .5;
+}
+
+.eagle-collector-summary {
+  position: relative;
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--collector-border);
+  color: var(--collector-muted);
+  font-size: 11px;
+}
+
+.eagle-collector-summary > span:first-child {
+  min-width: 0;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.eagle-collector-summary-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.eagle-collector-toggle {
+  flex: 0 0 auto;
+  padding: 6px;
+}
+
+.eagle-collector-panel .eagle-collector-view svg { width: 14px; height: 14px; }
+.eagle-collector-view {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border-radius: var(--eagle-radius-xs);
+  background: var(--collector-soft);
+  color: var(--collector-muted);
+}
+
+.eagle-collector-view[hidden],
+.eagle-collector-toggle[hidden],
+.eagle-collector-summary-actions[hidden] {
+  display: none;
+}
+
+.eagle-collector-list {
+  position: relative;
+  transition: opacity 120ms ease;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 12px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--collector-muted) 28%, transparent) transparent;
+}
+
+.eagle-collector-empty {
+  margin: 24px 8px;
+  padding: 28px 20px;
+  text-wrap: balance;
+  border-radius: var(--eagle-radius-md);
+  color: var(--collector-muted);
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.eagle-collector-empty img {
+  display: block;
+  width: 100px;
+  height: 100px;
+  margin: 0 auto 14px;
+  filter: drop-shadow(0 5px 7px rgba(51, 49, 137, .14));
+}
+
+.eagle-collector-item {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 20px 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+  padding: 10px;
+  border: 1px solid var(--collector-border);
+  border-radius: var(--eagle-radius-md);
+  background: var(--collector-card);
+  box-shadow: 0 6px 18px rgba(25, 31, 45, .055);
+  cursor: pointer;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transform-origin: center top;
+  transition:
+    transform 160ms var(--collector-ease-out),
+    border-color 160ms ease,
+    box-shadow 200ms ease;
+}
+
+.eagle-collector-item[hidden] {
+  display: none !important;
+}
+
+.eagle-collector-item:hover {
+  z-index: 2;
+  border-color: color-mix(in srgb, var(--collector-accent) 38%, var(--collector-border));
+  box-shadow: 0 10px 26px rgba(33, 39, 58, .11);
+}
+
+/* 原生复选框换成自绘勾选块：在缩略图上也能保证对比度。 */
+.eagle-collector-item > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.eagle-collector-tick {
+  position: relative;
+  display: block;
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+  border: 1.5px solid color-mix(in srgb, var(--collector-muted) 52%, transparent);
+  border-radius: var(--eagle-radius-xs);
+  background: var(--collector-card);
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.eagle-collector-tick::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 6px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  opacity: 0;
+  transform: rotate(45deg) scale(.85);
+  /* 曾经是 200ms + 超冲 1.5 的曲线，全库最夸张的一条，勾号会明显冲过目标尺寸
+     再弹回。勾选每天几十次，这里只需要"到位"，不需要"表演"。
+     注释里不写出那条曲线的字面量，免得 plan 里的 grep 计数被自己的注释污染。 */
+  transition: opacity 120ms ease, transform 140ms var(--collector-ease-out);
+}
+
+.eagle-collector-item:hover .eagle-collector-tick {
+  border-color: color-mix(in srgb, var(--collector-accent) 62%, transparent);
+}
+
+.eagle-collector-item.is-selected .eagle-collector-tick {
+  border-color: var(--collector-accent);
+  background: var(--eagle-action);
+}
+
+.eagle-collector-item.is-selected .eagle-collector-tick::after {
+  opacity: 1;
+  transform: rotate(45deg) scale(1);
+}
+
+.eagle-collector-item > input:focus-visible + .eagle-collector-tick {
+  outline: 2px solid var(--collector-accent);
+  outline-offset: 2px;
+}
+
+/* 查看大图：悬停时浮现，点击不会连带切换勾选。 */
+.eagle-collector-zoom {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  right: 10px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--eagle-radius-xs);
+  background: rgba(14, 17, 25, .62);
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  opacity: 0;
+  transform: scale(.84);
+  transition: opacity 140ms ease, transform 140ms var(--collector-ease-out), background 160ms ease;
+}
+
+/* :focus-visible 必须留在媒体查询**外面**——键盘可达性与指针类型无关。
+   hover 那一半搬进下面的 (hover: hover) 块。 */
+.eagle-collector-zoom:focus-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.eagle-collector-zoom:hover {
+  background: var(--eagle-action);
+}
+
+.eagle-collector-thumb {
+  position: relative;
+  display: grid;
+  width: 64px;
+  height: 52px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--collector-soft);
+  color: var(--collector-muted);
+  font-size: 16px;
+}
+
+.eagle-collector-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 420ms 远超 UI 动效 300ms 的预算：鼠标扫过一行网格，身后会拖一串还在放大的图。 */
+  transition: transform 160ms var(--collector-ease-out);
+}
+
+/* hover 放大搬进 (hover: hover) 块，见文件末尾的指针门控段。 */
+
+.eagle-collector-copy {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.eagle-collector-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--collector-text);
+  font-size: 12px;
+  font-weight: 680;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.eagle-collector-copy small {
+  overflow: hidden;
+  color: var(--collector-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 文件信息行：格式 · 像素 · 时长 · 体积；信息拿到之前不占位。 */
+/* 切换筛选时整个列表被 replaceChildren 重建，旧内容瞬间消失、新内容瞬间出现。
+   120ms 淡出 → 重建 → 淡入，总计约 240ms，说明"发生了替换"又不至于发钝。 */
+.eagle-collector-list.is-swapping {
+  opacity: 0;
+}
+
+.eagle-collector-detail {
+  display: none;
+  transition: opacity 140ms ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-collector-detail.is-fresh {
+  opacity: 0;
+}
+
+.eagle-collector-item.has-detail .eagle-collector-copy .eagle-collector-detail {
+  display: block;
+  color: color-mix(in srgb, var(--collector-accent) 72%, var(--collector-muted));
+  font-size: 10px;
+  font-weight: 660;
+}
+
+.eagle-collector-panel > footer {
+  position: static;
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--collector-border);
+  background: var(--collector-card);
+}
+
+.eagle-collector-status {
+  min-height: 16px;
+  overflow: hidden;
+  color: var(--collector-muted);
+  font-size: 11px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.eagle-collector-save {
+  position: relative;
+  overflow: hidden;
+  min-height: 43px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--eagle-action);
+  box-shadow: 0 4px 10px rgba(67, 60, 201, .2);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 760;
+  /* 按压反馈的时长预算是 100–160ms；240ms 会让按钮发钝，1.18 超冲会先弹一下。 */
+  transition: transform 140ms var(--collector-ease-out), opacity 150ms ease, box-shadow 180ms ease;
+}
+
+/* 进度层用伪元素，不新增 DOM 节点。clip-path 只影响绘制，不触发 layout。
+   它必须反映**真实**进度（与 index / total 严格对应），不是跑马灯。 */
+.eagle-collector-save::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, .22);
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 220ms var(--collector-ease-out);
+  pointer-events: none;
+}
+
+.eagle-collector-save.is-saving::before {
+  clip-path: inset(0 calc(100% - var(--collector-progress, 0%)) 0 0);
+}
+
+.eagle-collector-save:hover:not(:disabled) {
+  box-shadow: 0 13px 28px color-mix(in srgb, var(--collector-accent) 32%, transparent);
+  transform: translateY(-1px);
+}
+
+.eagle-collector-save:active:not(:disabled) {
+  transform: scale(.98);
+}
+
+.eagle-collector-save:disabled {
+  cursor: not-allowed;
+  opacity: .48;
+}
+
+/* 勾选与已保存状态：列表和网格共用。 */
+.eagle-collector-item.is-selected {
+  border-color: color-mix(in srgb, var(--collector-accent) 52%, var(--collector-border));
+}
+
+.eagle-collector-item.is-saved .eagle-collector-thumb {
+  opacity: .5;
+}
+
+.eagle-collector-item.is-saved::after {
+  content: "已保存";
+  position: absolute;
+  z-index: 3;
+  right: 10px;
+  bottom: 10px;
+  transition: opacity 140ms ease;
+  padding: 3px 6px;
+  border-radius: var(--eagle-radius-pill);
+  background: var(--eagle-mint);
+  color: var(--eagle-teal);
+  font-size: 9.5px;
+  font-weight: 720;
+  pointer-events: none;
+}
+
+/* 悬停查看大图时让位给放大按钮。 */
+.eagle-collector-item.is-saved:hover::after {
+  opacity: 0;
+}
+
+.eagle-collector-caption,
+.eagle-collector-badge {
+  display: none;
+}
+
+/* 网格视图：同屏可见条目约为列表视图的三倍。 */
+.eagle-collector-list.is-grid {
+  display: grid;
+  align-content: start;
+  /* 固定高度的滚动区不能把隐式行压缩到比正方形缩略图更矮。 */
+  grid-auto-rows: max-content;
+  grid-template-columns: repeat(var(--collector-cols, 4), minmax(0, 1fr));
+  gap: 8px;
+}
+
+.eagle-collector-list.is-grid > .eagle-collector-empty {
+  grid-column: 1 / -1;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-item {
+  display: block;
+  width: 100%;
+  align-self: start;
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--eagle-radius-sm);
+}
+
+.eagle-collector-list.is-grid .eagle-collector-item:hover {
+  transform: none;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-item.is-selected {
+  outline: 2px solid var(--collector-accent);
+  outline-offset: -2px;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-tick {
+  position: absolute;
+  z-index: 4;
+  top: 6px;
+  left: 6px;
+  border-color: rgba(255, 255, 255, .82);
+  background: rgba(14, 17, 25, .34);
+  box-shadow: 0 1px 5px rgba(10, 13, 20, .38);
+  backdrop-filter: blur(4px);
+}
+
+.eagle-collector-list.is-grid .eagle-collector-item.is-selected .eagle-collector-tick {
+  border-color: #fff;
+  background: var(--eagle-action);
+}
+
+.eagle-collector-list.is-grid .eagle-collector-zoom {
+  top: auto;
+  right: 5px;
+  bottom: 5px;
+  margin-top: 0;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  font-size: 20px;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-copy {
+  display: none;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-caption {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  overflow: hidden;
+  padding: 18px 7px 5px;
+  background: linear-gradient(to top, rgba(11, 14, 21, .86), rgba(11, 14, 21, 0));
+  color: rgba(255, 255, 255, .94);
+  font-size: 10px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-caption > b {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-item.has-detail .eagle-collector-caption .eagle-collector-detail {
+  display: block;
+  color: rgba(255, 255, 255, .72);
+  font-size: 9px;
+  font-weight: 640;
+}
+
+/* 5 列以上格子太小，只留缩略图与角标。 */
+.eagle-collector-list.is-grid[data-density="compact"] .eagle-collector-caption {
+  padding: 12px 5px 4px;
+}
+
+.eagle-collector-list.is-grid[data-density="compact"] .eagle-collector-caption .eagle-collector-detail {
+  display: none !important;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-badge {
+  position: absolute;
+  z-index: 3;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  place-items: center;
+  border-radius: var(--eagle-radius-xs);
+  background: rgba(11, 14, 21, .68);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 760;
+  pointer-events: none;
+}
+
+.eagle-collector-list.is-grid .eagle-collector-item.is-saved::after {
+  right: 5px;
+  bottom: 5px;
+  background: rgba(11, 14, 21, .72);
+  color: #fff;
+}
+
+/* 视图浮层：视图切换、网格列数与多图保存方式。 */
+.eagle-collector-view.is-active {
+  background: var(--collector-accent-soft);
+  color: var(--collector-accent);
+}
+
+.eagle-collector-menu {
+  position: absolute;
+  z-index: 9;
+  top: calc(100% + 8px);
+  right: 12px;
+  display: grid;
+  width: min(250px, calc(100% - 24px));
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--collector-border);
+  border-radius: var(--eagle-radius-md);
+  background: var(--collector-card);
+  box-shadow: 0 20px 46px rgba(16, 20, 32, .2), 0 2px 10px rgba(16, 20, 32, .08);
+}
+
+.eagle-collector-menu[hidden],
+.eagle-collector-menu-row[hidden] {
+  display: none;
+}
+
+.eagle-collector-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eagle-collector-menu-row > span {
+  color: var(--collector-muted);
+  font-size: 11px;
+  font-weight: 660;
+}
+
+.eagle-collector-segment,
+.eagle-collector-stepper {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--collector-soft);
+}
+
+.eagle-collector-segment-button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--eagle-radius-xs);
+  background: transparent;
+  color: var(--collector-muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 160ms ease, color 160ms ease, transform 160ms var(--collector-ease-out);
+}
+
+.eagle-collector-segment-button.is-active {
+  background: var(--collector-card);
+  color: var(--collector-accent);
+  box-shadow: 0 1px 4px rgba(16, 20, 32, .14);
+}
+
+.eagle-collector-stepper {
+  gap: 3px;
+}
+
+.eagle-collector-stepper b {
+  min-width: 18px;
+  color: var(--collector-text);
+  font-size: 11px;
+  font-weight: 760;
+  text-align: center;
+}
+
+.eagle-collector-step {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--eagle-radius-xs);
+  background: var(--collector-card);
+  color: var(--collector-accent);
+  cursor: pointer;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  transition: filter 150ms ease, transform 160ms var(--collector-ease-out);
+}
+
+.eagle-collector-step:hover:not(:disabled) {
+  filter: brightness(.96);
+}
+
+.eagle-collector-step:disabled {
+  cursor: not-allowed;
+  opacity: .38;
+}
+
+/* 大图预览：挂在 body 上铺满视口，与面板独立。 */
+.eagle-collector-lightbox {
+  --collector-accent: var(--eagle-accent);
+  position: fixed;
+  z-index: 2147483647;
+  inset: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  color: #fff;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.eagle-collector-lightbox.eagle-theme-dark {
+  --collector-accent: #8b7dff;
+}
+
+.eagle-collector-lightbox button {
+  box-sizing: border-box;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.eagle-collector-lightbox-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 10, 16, .88);
+  backdrop-filter: blur(8px);
+}
+
+.eagle-collector-lightbox-stage {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-height: 0;
+  padding: 30px 74px 10px;
+  place-items: center;
+}
+
+.eagle-collector-lightbox-stage img {
+  /* 网格项默认 min-height/min-width: auto，对图片会取其固有尺寸，
+     从而压过 max-height: 100% —— 竖图和长图因此溢出舞台被裁切。
+     显式归零后 max-* 才能真正约束住。 */
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--eagle-radius-sm);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+  object-fit: contain;
+}
+
+.eagle-collector-lightbox-hint {
+  position: absolute;
+  bottom: 14px;
+  padding: 5px 11px;
+  border-radius: var(--eagle-radius-pill);
+  background: rgba(255, 255, 255, .14);
+  color: rgba(255, 255, 255, .88);
+  font-size: 11px;
+}
+
+.eagle-collector-lightbox-hint[hidden] {
+  display: none;
+}
+
+.eagle-collector-lightbox-nav {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .13);
+  color: #fff;
+  font-size: 26px !important;
+  line-height: 1 !important;
+  transition: background 160ms ease, transform 160ms var(--eagle-ease-out), opacity 160ms ease;
+}
+
+.eagle-collector-lightbox-nav.is-prev {
+  left: 16px;
+}
+
+.eagle-collector-lightbox-nav.is-next {
+  right: 16px;
+}
+
+.eagle-collector-lightbox-nav:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .26);
+}
+
+.eagle-collector-lightbox-nav:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.eagle-collector-lightbox-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 12px 22px 20px;
+}
+
+.eagle-collector-lightbox-caption {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.eagle-collector-lightbox-caption strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-collector-lightbox-caption small {
+  color: rgba(255, 255, 255, .62);
+  font-size: 11px;
+}
+
+.eagle-collector-lightbox-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.eagle-collector-lightbox-pick,
+.eagle-collector-lightbox-source {
+  padding: 8px 13px;
+  border-radius: var(--eagle-radius-sm);
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 160ms ease, transform 160ms var(--eagle-ease-out);
+}
+
+.eagle-collector-lightbox-pick:hover,
+.eagle-collector-lightbox-source:hover {
+  background: rgba(255, 255, 255, .24);
+}
+
+.eagle-collector-lightbox-pick.is-active {
+  background: var(--collector-accent, var(--eagle-accent));
+}
+
+.eagle-collector-lightbox-pick:active {
+  transform: scale(.96);
+}
+
+.eagle-collector-lightbox-source[hidden] {
+  display: none;
+}
+
+.eagle-collector-lightbox-close {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--eagle-radius-sm);
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+  font-size: 22px !important;
+  line-height: 1 !important;
+  transition: background 160ms ease;
+}
+
+.eagle-collector-lightbox-close:hover {
+  background: rgba(255, 255, 255, .26);
+}
+
+@media (max-width: 560px) {
+  .eagle-collector-lightbox-stage {
+    padding: 16px 12px 8px;
+  }
+
+  .eagle-collector-lightbox-nav {
+    width: 38px;
+    height: 38px;
+    margin-top: -19px;
+  }
+}

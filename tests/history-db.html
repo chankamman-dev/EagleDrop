@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>剪藏历史数据层测试（plan 020）</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 14px; border-radius: 8px; max-width: 940px; }
+  .pass { color: #6ee7a8; }
+  .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1>剪藏历史数据层测试（plan 020）</h1>
+<p>直接加载扩展的 <code>history-db.js</code> 真实模块（非重写逻辑）跑增删查改与三条淘汰上限。
+注意：本页与扩展页不同源，用的是同名但独立的 IndexedDB 库，测的是<strong>逻辑</strong>而非扩展里的真实数据。</p>
+<div id="log">运行中…</div>
+<script type="module">
+  import * as History from "../history-db.js";
+
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  function say(text, cls = "") {
+    lines.push(cls ? `<span class="${cls}">${text}</span>` : text);
+    log.innerHTML = lines.join("\n");
+  }
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  // 造一个可控大小的假 Blob，用于验证 bytes 统计与体积上限。
+  function fakeBlob(bytes) {
+    return new Blob([new Uint8Array(bytes)], { type: "image/webp" });
+  }
+
+  const NO_LIMITS = {};
+
+  async function run() {
+    await History.clearAll();
+    check("初始 stats 归零", await History.stats(), { count: 0, bytes: 0 });
+
+    // --- 1. 写入 10 条，验证 count 与 bytes 累计 ---
+    for (let i = 0; i < 10; i += 1) {
+      await History.addEntry({
+        id: `e${i}`,
+        createdAt: 1000 + i,
+        kind: "image",
+        site: "x",
+        sourceKey: `x:${i}`,
+        title: `条目 ${i}`,
+        author: i % 2 ? "甲作者" : "乙作者",
+        text: i === 3 ? "这里有一个独特关键词 pineapple" : "普通正文",
+        destination: "eagle",
+        thumbBlob: fakeBlob(100)
+      }, NO_LIMITS);
+    }
+    check("写入 10 条后 count", (await History.stats()).count, 10);
+    check("写入 10 条后 bytes", (await History.stats()).bytes, 1000);
+
+    // --- 2. 查询 ---
+    const listed = await History.listEntries({ limit: 100 });
+    check("列表返回 10 条", listed.length, 10);
+    check("列表按时间倒序（首条为最新）", listed[0].id, "e9");
+    check("按关键词搜索命中 1 条", (await History.listEntries({ query: "pineapple" })).length, 1);
+    check("按作者搜索命中 5 条", (await History.listEntries({ query: "甲作者", limit: 100 })).length, 5);
+    check("findBySourceKey 命中", (await History.findBySourceKey("x:7"))?.id, "e7");
+    check("findBySourceKey 未命中返回 null", await History.findBySourceKey("x:999"), null);
+    check("before 游标分页", (await History.listEntries({ before: 1005, limit: 100 })).map((e) => e.id), ["e4", "e3", "e2", "e1", "e0"]);
+
+    // --- 3. patchEntry 回填 ---
+    await History.patchEntry("e5", { destination: "eagle", eagleItemIds: ["ITEM123"] });
+    const patched = await History.getEntry("e5");
+    check("patchEntry 回填 eagleItemIds", patched.eagleItemIds, ["ITEM123"]);
+    check("patchEntry 不改变 count", (await History.stats()).count, 10);
+
+    // --- 4. deleteEntry ---
+    await History.deleteEntry("e0");
+    check("删除后 count", (await History.stats()).count, 9);
+    check("删除后 bytes", (await History.stats()).bytes, 900);
+    check("删除不存在的 id 返回 false", await History.deleteEntry("nope"), false);
+
+    // --- 5. 条数上限淘汰 ---
+    await History.clearAll();
+    for (let i = 0; i < 5; i += 1) {
+      await History.addEntry({ id: `c${i}`, createdAt: 2000 + i, thumbBlob: fakeBlob(10) }, { maxCount: 5 });
+    }
+    check("上限 5 时写满 5 条", (await History.stats()).count, 5);
+    await History.addEntry({ id: "c5", createdAt: 2005, thumbBlob: fakeBlob(10) }, { maxCount: 5 });
+    check("写第 6 条后仍为 5 条", (await History.stats()).count, 5);
+    check("被淘汰的是最早的 c0", await History.getEntry("c0"), undefined);
+    check("最新的 c5 保留", (await History.getEntry("c5"))?.id, "c5");
+
+    // --- 6. 体积上限淘汰 ---
+    await History.clearAll();
+    for (let i = 0; i < 4; i += 1) {
+      await History.addEntry({ id: `b${i}`, createdAt: 3000 + i, thumbBlob: fakeBlob(1000) }, NO_LIMITS);
+    }
+    check("体积测试初始 bytes", (await History.stats()).bytes, 4000);
+    await History.addEntry({ id: "b4", createdAt: 3004, thumbBlob: fakeBlob(1000) }, { maxBytes: 3000 });
+    const afterBytes = await History.stats();
+    check("体积上限 3000 后 bytes 不超限", afterBytes.bytes <= 3000, true);
+    check("体积淘汰后最早的 b0 已删", await History.getEntry("b0"), undefined);
+
+    // --- 7. 保留天数淘汰 ---
+    await History.clearAll();
+    const now = Date.now();
+    await History.addEntry({ id: "old", createdAt: now - 2 * 86400000, thumbBlob: fakeBlob(10) }, NO_LIMITS);
+    await History.addEntry({ id: "fresh", createdAt: now, thumbBlob: fakeBlob(10) }, NO_LIMITS);
+    check("保留天数测试初始 2 条", (await History.stats()).count, 2);
+    await History.addEntry({ id: "trigger", createdAt: now, thumbBlob: fakeBlob(10) }, { retentionDays: 1 });
+    check("超过 1 天的记录被清除", await History.getEntry("old"), undefined);
+    check("1 天内的记录保留", (await History.getEntry("fresh"))?.id, "fresh");
+
+    // --- 8. Blob 往返完整性（IndexedDB 直接存 Blob，不经 base64） ---
+    await History.clearAll();
+    const original = new Blob(["EagleDrop 分享图内容"], { type: "image/png" });
+    await History.addEntry({ id: "blob1", createdAt: now, kind: "share-card", fileBlob: original }, NO_LIMITS);
+    const roundTripped = await History.getEntry("blob1");
+    const text = await roundTripped.fileBlob.text();
+    check("Blob 往返内容一致", text, "EagleDrop 分享图内容");
+    check("Blob 往返 type 一致", roundTripped.fileBlob.type, "image/png");
+    check("bytes 记录了 fileBlob 大小", roundTripped.bytes, original.size);
+
+    // --- 9. rebuildStats 修复漂移 ---
+    check("rebuildStats 与实际一致", await History.rebuildStats(), { count: 1, bytes: original.size });
+
+    await History.clearAll();
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true;
+    window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true;
+    window.__failures = 1;
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="author" content="EagleDrop QA">
+  <meta name="description" content="通用网页媒体采集测试页">
+  <title>通用网页媒体采集（provider 协议）</title>
+  <style>
+    body { font: 16px/1.5 system-ui; margin: 32px; background: #eef1f6; }
+    img, video { display: block; width: 640px; max-width: 100%; margin: 20px 0; }
+    .tiny { width: 32px; height: 32px; }
+    #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+    .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  </style>
+</head>
+<body>
+  <div id="log">运行中…</div>
+  <main>
+    <h1>通用网页媒体采集测试</h1>
+    <figure>
+      <img src="/icons/icon-source.png" alt="首屏大图">
+      <figcaption>首屏大图说明</figcaption>
+    </figure>
+    <img class="tiny icon avatar" src="/icons/icon-32.png" alt="应被过滤的小图标">
+    <video src="/fixtures/sample.mp4" poster="/icons/icon-source.png" controls></video>
+    <audio src="/fixtures/sample.mp3" controls></audio>
+    <button id="append" type="button">追加懒加载图片</button>
+  </main>
+
+  <script>
+    // provider 只读 DOM，不需要真的 chrome API；这几个桩够它跑起来。
+    globalThis.EagleShared = { cleanFileName: (value) => value };
+    globalThis.EagleMediaQueueUI = { enqueue: async () => ({ ok: true }) };
+    globalThis.EaglePageCollector = {
+      registerProvider(provider) { globalThis.__genericTestProvider = provider; }
+    };
+    document.querySelector("#append").addEventListener("click", () => {
+      const image = document.createElement("img");
+      image.src = "/icons/icon-source.png?lazy=1";
+      image.alt = "滚动后懒加载大图";
+      document.querySelector("main").append(image);
+    });
+  </script>
+  <script src="/generic-page.js"></script>
+  <script type="module">
+    const log = document.querySelector("#log");
+    const lines = [];
+    let failures = 0;
+    const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+    function check(label, actual, expected) {
+      const ok = JSON.stringify(actual) === JSON.stringify(expected);
+      if (!ok) failures += 1;
+      say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+    }
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function run() {
+      // 图片要先解码，naturalWidth 才有值——provider 靠它过滤小图标。
+      await new Promise((r) => (document.readyState === "complete" ? r() : addEventListener("load", r, { once: true })));
+      await sleep(300);
+
+      const provider = globalThis.__genericTestProvider;
+      check("generic-page.js 注册了 provider", Boolean(provider), true);
+      if (!provider) throw new Error("provider 未注册，后续断言无从谈起");
+
+      // ---- provider 协议的必需字段 ----
+      // 详见 docs/provider-protocol.md：collect 与 save 是仅有的两个必需项。
+      check("实现了必需的 collect()", typeof provider.collect, "function");
+      check("实现了必需的 save()", typeof provider.save, "function");
+      // 通用网页 provider 是覆盖面最广的一个，这几项是它特有的。
+      check("实现了 probeUrls（体积探测）", typeof provider.probeUrls, "function");
+      check("实现了 preview（大图预览）", typeof provider.preview, "function");
+      check("实现了 isRelevantMutation（过滤 DOM 噪声）", typeof provider.isRelevantMutation, "function");
+      check("提供了 observerOptions", typeof provider.observerOptions, "object");
+      check("覆写了三处文案", [provider.loadingText, provider.emptyText, provider.scanStatus]
+        .every((t) => typeof t === "string" && t.length > 0), true);
+
+      // ---- 采集结果 ----
+      const items = provider.collect();
+      say("collect() 返回：" + JSON.stringify(items.map((i) => ({
+        title: i.title, image: i.imageCount, video: i.videoCount, gif: i.gifCount, audio: i.audioCount
+      })), null, 1));
+      check("采到了内容", items.length > 0, true);
+
+      const totals = items.reduce((acc, i) => ({
+        image: acc.image + (i.imageCount || 0),
+        video: acc.video + (i.videoCount || 0),
+        audio: acc.audio + (i.audioCount || 0)
+      }), { image: 0, video: 0, audio: 0 });
+      say(`合计：图片 ${totals.image} · 视频 ${totals.video} · 音频 ${totals.audio}`);
+
+      // 页面上有一张 640px 的大图、一张 32px 的图标、一个 video、一个 audio。
+      // 小图标必须被滤掉——否则采集面板会被网站的图标、头像淹没。
+      check("大图被采到", totals.image >= 1, true);
+      check("32px 小图标被滤掉（未计入图片）", totals.image, 1);
+      check("video 元素被采到", totals.video >= 1, true);
+      check("audio 元素被采到", totals.audio >= 1, true);
+
+      // ---- 条目结构符合协议 ----
+      const item = items[0];
+      check("条目有 id", typeof item.id === "string" && item.id.length > 0, true);
+      check("条目有 title", typeof item.title === "string" && item.title.length > 0, true);
+      check("条目有 website", typeof item.website === "string", true);
+      check("至少有一类计数 > 0（否则会被 normalizeItems 丢弃）",
+        (item.imageCount + item.videoCount + item.gifCount + item.audioCount) > 0, true);
+
+      // ---- probeUrls 返回真实地址 ----
+      const urls = provider.probeUrls(item.id, item.snapshot) || [];
+      check("probeUrls 返回非空字符串数组", urls.length > 0 && urls.every((u) => typeof u === "string"), true);
+
+      // ---- 懒加载：追加一张大图后应被采到 ----
+      const before = provider.collect().reduce((n, i) => n + i.imageCount, 0);
+      document.querySelector("#append").click();
+      await sleep(400);
+      const after = provider.collect().reduce((n, i) => n + i.imageCount, 0);
+      say(`懒加载前 ${before} 张 → 后 ${after} 张`);
+      check("滚动后新出现的图片能被重新采到", after > before, true);
+
+      say("");
+      say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+      window.__done = true; window.__failures = failures;
+    }
+
+    run().catch((error) => {
+      say("运行出错: " + (error?.stack || error), "fail");
+      window.__done = true; window.__failures = 1;
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,706 @@
+/* content-queue.css — 保存队列面板（.eagle-media-queue-*）。
+
+   由 plan 009 从 content.css 拆出。**只做搬运，未改动任何一条规则。**
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+/* ---- 保存队列面板：分层卡片 + 弹性动画。
+   明暗随页面背景检测（.eagle-theme-dark 由脚本添加）。 ---- */
+.eagle-media-queue {
+  --eq-ease-out: var(--eagle-ease-out);
+  --eq-bg: rgba(255, 255, 255, 0.97);
+  --eq-border: rgba(0, 0, 0, 0.08);
+  --eq-text: #1c2024;
+  --eq-text-dim: #8a919c;
+  --eq-item-bg: #f4f5f7;
+  --eq-thumb-bg: #e9ebf1;
+  --eq-accent: var(--eagle-accent);
+  --eq-success: #1fa16a;
+  --eq-error: #e5484d;
+  --eq-track: rgba(0, 0, 0, 0.08);
+  --eq-hover: rgba(0, 0, 0, 0.05);
+  --eq-badge-bg: color-mix(in srgb, var(--eagle-accent) 13%, transparent);
+  --eq-badge-text: #6a4fd0;
+  --eq-shadow: var(--eagle-shadow-md), 0 2px 10px rgba(15, 20, 25, 0.07);
+  --eq-spring: var(--eagle-ease-spring);
+  --eq-spring-soft: var(--eagle-ease-out);
+  position: fixed;
+  z-index: 2147483646;
+  right: 22px;
+  bottom: 22px;
+  width: min(330px, calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid var(--eq-border);
+  border-radius: var(--eagle-radius-md);
+  background: var(--eq-bg);
+  box-shadow: var(--eq-shadow);
+  color: var(--eq-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  backdrop-filter: blur(18px);
+  opacity: 0;
+  transform: translateY(18px) scale(0.94);
+  transform-origin: bottom right;
+  transition: opacity 170ms ease, transform 340ms var(--eq-spring),
+    box-shadow 280ms var(--eq-spring-soft),
+    right 320ms var(--eagle-ease-drawer), left 320ms var(--eagle-ease-drawer);
+}
+
+.eagle-media-queue.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.eagle-media-queue.eagle-queue-left {
+  right: auto;
+  left: 22px;
+  transform-origin: bottom left;
+}
+
+/* 采集面板占满右侧时，队列平移到左下角让位；
+   位置切换是一次性的（面板开/关各一次），过渡 right/left 的重排代价可接受。 */
+.eagle-media-queue.is-yielding {
+  right: auto;
+  left: 22px;
+  transform-origin: bottom left;
+}
+
+/* 用户已把队列放在左下时，让位方向反过来。 */
+.eagle-media-queue.eagle-queue-left.is-yielding {
+  left: auto;
+  right: 22px;
+  transform-origin: bottom right;
+}
+
+.eagle-media-queue[hidden] {
+  display: none;
+}
+
+.eagle-media-queue.eagle-theme-dark {
+  --eq-bg: rgba(29, 32, 38, 0.96);
+  --eq-border: rgba(255, 255, 255, 0.12);
+  --eq-text: #edeff2;
+  --eq-text-dim: #99a0ab;
+  --eq-item-bg: rgba(255, 255, 255, 0.055);
+  --eq-thumb-bg: rgba(255, 255, 255, 0.08);
+  --eq-success: #2ec27e;
+  --eq-track: rgba(255, 255, 255, 0.1);
+  --eq-hover: rgba(255, 255, 255, 0.08);
+  --eq-badge-bg: rgba(139, 108, 255, 0.22);
+  --eq-badge-text: #b7a5ff;
+  --eq-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+}
+
+.eagle-media-queue-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 9px 7px 11px;
+}
+
+.eagle-media-queue-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px 4px 3px;
+  border: 0;
+  border-radius: var(--eagle-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.eagle-media-queue-toggle:hover {
+  background: var(--eq-hover);
+}
+
+.eagle-media-queue-toggle:active,
+.eagle-media-queue-close:active,
+.eagle-media-queue-action:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.eagle-media-queue-state {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--eagle-radius-xs);
+  background: color-mix(in srgb, var(--eagle-accent) 12%, transparent);
+  color: var(--eq-accent);
+}
+
+.eagle-media-queue-state svg {
+  width: 21px;
+  height: 18px;
+}
+
+.eagle-media-queue-state[data-icon="success"] {
+  background: rgba(31, 161, 106, 0.14);
+  box-shadow: 0 5px 12px rgba(31, 161, 106, 0.16);
+  color: var(--eq-success);
+}
+
+.eagle-media-queue-state[data-icon="error"] {
+  background: rgba(229, 72, 77, 0.13);
+  color: var(--eq-error);
+}
+
+.eagle-media-queue-state.is-popping {
+  animation: eagle-q-pop 420ms var(--eq-spring);
+}
+
+.eagle-drop-loader {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 17px;
+}
+
+.eagle-drop-loader::before {
+  content: "";
+  position: absolute;
+  inset: 1px 3px;
+  border: 1.7px solid currentColor;
+  border-radius: var(--eagle-radius-pill);
+  opacity: .55;
+  animation: eagle-q-loader-shell 1.1s var(--eagle-ease-out) infinite;
+}
+
+.eagle-drop-loader::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--eagle-accent) 10%, transparent);
+  animation: eagle-q-loader-drop 1.1s cubic-bezier(.45,0,.2,1) infinite;
+}
+
+.eagle-media-queue-title {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-media-queue-count {
+  display: grid;
+  min-width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: var(--eagle-radius-pill);
+  background: var(--eq-badge-bg);
+  color: var(--eq-badge-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.eagle-media-queue-count[hidden] {
+  display: none;
+}
+
+.eagle-media-queue-count.is-popping {
+  animation: eagle-q-pop 360ms var(--eq-spring);
+}
+
+.eagle-media-queue-chevron {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--eq-text-dim);
+  transition: transform 340ms var(--eq-spring);
+}
+
+.eagle-media-queue-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.eagle-media-queue.is-collapsed .eagle-media-queue-chevron {
+  transform: rotate(-180deg);
+}
+
+.eagle-media-queue-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--eagle-radius-pill);
+  background: transparent;
+  color: var(--eq-text-dim);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.eagle-media-queue-close svg {
+  width: 14px;
+  height: 14px;
+}
+
+.eagle-media-queue-close:hover {
+  background: var(--eq-hover);
+  color: var(--eq-text);
+}
+
+.eagle-media-queue-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 300ms var(--eq-spring);
+}
+
+.eagle-media-queue.is-collapsed .eagle-media-queue-body {
+  grid-template-rows: 0fr;
+}
+
+.eagle-media-queue-list {
+  display: grid;
+  align-content: start;
+  /* gap 保持 0：条目高度归零时 gap 仍会占位留一条缝，而把 gap 也做成动画
+     等于又引入一个 layout 属性。间距改由 cell 的**子元素**承担——
+     cell 是 grid-template-rows: 0fr 的裁剪容器，子元素的 margin 会被一同裁掉。 */
+  gap: 0;
+  min-height: 0;
+  max-height: 336px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 10px 10px;
+}
+
+.eagle-media-queue-cell {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 300ms var(--eagle-ease-out), opacity 180ms ease,
+    transform 300ms var(--eagle-ease-out);
+}
+
+/* 间距放在不参与高度动画的内层。queue-ui.js 的 buildItem() 里每个 cell
+   只 append 一个 .eagle-media-queue-item，这个选择器只会命中它。 */
+.eagle-media-queue-cell > * {
+  margin-bottom: 8px;
+}
+
+.eagle-media-queue-cell.is-entering,
+.eagle-media-queue-cell.is-leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+}
+
+.eagle-media-queue-cell.is-leaving {
+  transform: translateY(-6px) scale(0.97);
+}
+
+.eagle-media-queue-item {
+  display: flex;
+  min-height: 0;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  padding: 9px 10px;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--eq-item-bg);
+  transition: background-color 240ms ease;
+}
+
+.eagle-media-queue-item[data-state="success"] {
+  background: rgba(31, 161, 106, 0.1);
+}
+
+.eagle-media-queue-item[data-state="error"] {
+  background: rgba(229, 72, 77, 0.09);
+}
+
+.eagle-media-queue-item.is-celebrating {
+  animation: eagle-q-celebrate 500ms var(--eq-spring);
+}
+
+.eagle-media-queue-item.is-rejected {
+  animation: eagle-q-reject 360ms ease-out;
+}
+
+.eagle-media-queue-thumb {
+  position: relative;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--eagle-radius-sm);
+  background: var(--eq-thumb-bg);
+  color: var(--eq-text-dim);
+}
+
+.eagle-media-queue-thumb svg {
+  width: 17px;
+  height: 17px;
+}
+
+.eagle-media-queue-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: eagle-q-fade-in 260ms ease;
+}
+
+.eagle-media-queue-thumb img[hidden] {
+  display: none;
+}
+
+.eagle-media-queue-main {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 3px;
+}
+
+.eagle-media-queue-name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.eagle-media-queue-status {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--eq-text-dim);
+  font-size: 11px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.eagle-media-queue-item[data-state="error"] .eagle-media-queue-status {
+  color: var(--eq-error);
+}
+
+.eagle-media-queue-item[data-state="success"] .eagle-media-queue-status {
+  color: var(--eq-success);
+}
+
+.eagle-media-progress-track {
+  display: block;
+  height: 3px;
+  max-height: 3px;
+  margin-top: 3px;
+  overflow: visible;
+  border-radius: var(--eagle-radius-pill);
+  background: var(--eq-track);
+  transition: max-height 320ms var(--eq-spring), opacity 280ms ease,
+    margin-top 320ms var(--eq-spring);
+}
+
+.eagle-media-queue-item[data-state="success"] .eagle-media-progress-track,
+.eagle-media-queue-item[data-state="error"] .eagle-media-progress-track,
+.eagle-media-queue-item[data-state="cancelled"] .eagle-media-progress-track {
+  max-height: 0;
+  margin-top: 0;
+  opacity: 0;
+}
+
+.eagle-media-progress-bar {
+  position: relative;
+  display: block;
+  height: 100%;
+  overflow: visible;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7c55e8, #4f8cff);
+  transition: width 240ms ease;
+}
+
+.eagle-media-queue-item[data-state="running"] .eagle-media-progress-bar::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border: 2px solid var(--eq-item-bg);
+  border-radius: 50%;
+  background: #675eea;
+  box-shadow: 0 2px 7px rgba(93, 84, 226, .38);
+  transform: translateY(-50%);
+  animation: eagle-q-progress-bead 1.05s ease-in-out infinite;
+}
+
+.eagle-media-queue-action {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--eagle-radius-xs);
+  background: transparent;
+  color: var(--eq-text-dim);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 160ms ease, color 160ms ease,
+    transform 280ms var(--eq-spring-soft);
+}
+
+.eagle-media-queue-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1px;
+}
+
+.eagle-media-queue-delete {
+  color: var(--eq-text-dim);
+}
+
+.eagle-media-queue-delete:hover:not(:disabled) {
+  background: rgba(229, 72, 77, 0.1);
+  color: var(--eq-error);
+}
+
+.eagle-media-queue-action:hover:not(:disabled) {
+  background: var(--eq-hover);
+  color: var(--eq-text);
+}
+
+.eagle-media-queue-action[data-kind="retry"] {
+  color: var(--eq-accent);
+}
+
+.eagle-media-queue-action[data-kind="retry"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--eagle-accent) 10%, transparent);
+}
+
+.eagle-media-queue-open {
+  color: var(--eq-accent);
+  white-space: nowrap;
+}
+
+.eagle-media-queue-open:hover {
+  background: color-mix(in srgb, var(--eagle-accent) 10%, transparent);
+  color: var(--eq-accent);
+}
+
+.eagle-media-queue.eagle-queue-no-thumbnails .eagle-media-queue-thumb {
+  display: none;
+}
+
+.eagle-media-queue-action:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.eagle-media-queue-action[hidden] {
+  display: none;
+}
+
+@keyframes eagle-media-icon-drop {
+  0%, 100% { transform: translateY(-1px); opacity: .72; }
+  52% { transform: translateY(2px) scaleY(.9); opacity: 1; }
+  72% { transform: translateY(1px) scale(1.04,.9); }
+}
+
+@keyframes eagle-q-loader-drop {
+  0% { transform: translateY(-1px) scale(.7); opacity: .35; }
+  30% { opacity: 1; }
+  72% { transform: translateY(7px) scale(1); opacity: 1; }
+  100% { transform: translateY(8px) scale(1.35,.35); opacity: 0; }
+}
+
+@keyframes eagle-q-loader-shell {
+  0%, 62%, 100% { transform: scale(1); }
+  78% { transform: scale(1.08,.92); }
+}
+
+@keyframes eagle-q-progress-bead {
+  0%, 100% { transform: translateY(-50%) scale(.78); }
+  50% { transform: translateY(-50%) scale(1.08); box-shadow: 0 2px 9px rgba(93,84,226,.42); }
+}
+
+@keyframes eagle-q-check-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes eagle-q-reject {
+  0%, 100% { transform: translateX(0); }
+  28% { transform: translateX(-4px); }
+  58% { transform: translateX(3px); }
+  80% { transform: translateX(-1px); }
+}
+
+@keyframes eagle-q-pop {
+  0% {
+    transform: scale(0.4);
+  }
+  62% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes eagle-q-celebrate {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.025);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes eagle-q-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes eagle-q-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+:root[data-eagle-motion="reduced"] .tweet-eagle-button svg,
+:root[data-eagle-motion="reduced"] .tweet-share-card-button svg,
+:root[data-eagle-motion="reduced"] .weibo-eagle-button svg,
+:root[data-eagle-motion="reduced"] .xiaohongshu-eagle-button svg,
+:root[data-eagle-motion="reduced"] .bilibili-eagle-button svg,
+:root[data-eagle-motion="reduced"] .hpoi-eagle-button svg {
+  animation: none !important;
+}
+
+:root[data-eagle-motion="reduced"] .eagle-save-burst {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-eagle-motion="system"] .tweet-eagle-button svg,
+  :root[data-eagle-motion="system"] .tweet-share-card-button svg,
+  :root[data-eagle-motion="system"] .weibo-eagle-button svg,
+  :root[data-eagle-motion="system"] .xiaohongshu-eagle-button svg,
+  :root[data-eagle-motion="system"] .bilibili-eagle-button svg,
+  :root[data-eagle-motion="system"] .hpoi-eagle-button svg {
+    animation: none !important;
+  }
+
+  :root[data-eagle-motion="system"] .eagle-save-burst {
+    display: none !important;
+  }
+}
+
+.eagle-media-queue.eagle-motion-reduced,
+.eagle-media-queue.eagle-motion-reduced *,
+.eagle-media-queue.eagle-motion-reduced *::before,
+.eagle-media-queue.eagle-motion-reduced *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eagle-media-queue.eagle-motion-system,
+  .eagle-media-queue.eagle-motion-system *,
+  .eagle-media-queue.eagle-motion-system *::before,
+  .eagle-media-queue.eagle-motion-system *::after {
+    transition: none;
+    animation: none;
+  }
+}
+
+.eagle-media-toast {
+  position: fixed;
+  z-index: 2147483647;
+  left: 50%;
+  bottom: 28px;
+  max-width: min(560px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px 9px 10px;
+  border-radius: var(--eagle-radius-pill);
+  background: rgba(0, 122, 82, 0.96);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
+  color: white;
+  font: 600 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px) scale(.985);
+  transition: opacity 150ms ease, transform 240ms var(--eagle-ease-out);
+}
+
+.eagle-media-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+
+.eagle-toast-icon {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
+.eagle-media-toast[data-state="error"] {
+  background: rgba(190, 20, 32, 0.96);
+}
+
+@media (max-width: 560px) {
+  .tweet-eagle-button,
+  .tweet-share-card-button {
+    width: 30px;
+    padding: 0;
+  }
+
+  .tweet-eagle-label,
+  .tweet-share-card-label {
+    display: none;
+  }
+
+  .eagle-media-queue {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .eagle-media-queue.eagle-queue-left {
+    right: auto;
+    left: 12px;
+  }
+
+  .eagle-media-queue.is-yielding {
+    right: auto;
+    left: 12px;
+  }
+
+  .eagle-media-queue.eagle-queue-left.is-yielding {
+    left: auto;
+    right: 12px;
+  }
+
+  .eagle-media-toast {
+    bottom: 18px;
+    border-radius: var(--eagle-radius-md);
+  }
+}

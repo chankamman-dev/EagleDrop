@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>页面媒体采集面板 · 手工测试</title>
+  <link rel="stylesheet" href="../icons.css">
+  <!-- plan 009：content.css 已拆分，顺序必须与 manifest 一致 -->
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-confirm.css">
+<link rel="stylesheet" href="../content-popover.css">
+<link rel="stylesheet" href="../content-buttons.css">
+<link rel="stylesheet" href="../content-share.css">
+<link rel="stylesheet" href="../content-sites.css">
+<link rel="stylesheet" href="../content-queue.css">
+<link rel="stylesheet" href="../content-collector.css">
+<link rel="stylesheet" href="../content-motion.css">
+  <style>
+    body { margin: 0; padding: 24px; font: 14px/1.6 "Microsoft YaHei", sans-serif; background: #eef1f6; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    button.t { padding: 8px 12px; border: 1px solid #ccd; border-radius: 8px; background: #fff; cursor: pointer; }
+    pre { max-width: 520px; padding: 12px; border-radius: 10px; background: #fff; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>采集面板手工测试</h1>
+  <div class="bar">
+    <button class="t" id="open">打开面板</button>
+    <button class="t" id="append">追加 6 条新内容（模拟滚动累计）</button>
+    <button class="t" id="route">模拟单页应用换页</button>
+    <button class="t" id="flood">灌入 40 条</button>
+  </div>
+  <pre id="log">操作日志：</pre>
+
+  <script>
+    // ---- 扩展环境桩 ----
+    const saved = [];
+    globalThis.probeCalls = [];
+    globalThis.chrome = {
+      runtime: {
+        getURL: file => "../" + file,
+        onMessage: { addListener() {} },
+        sendMessage: async (message) => {
+          if (message?.type === "PROBE_MEDIA_SIZE") {
+            globalThis.probeCalls.push(message.urls);
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            const sizes = {};
+            message.urls.forEach((url, index) => {
+              // 第 4 个地址故意探测失败，验证"拿不到就不显示"。
+              if (index === 3) { sizes[url] = null; return; }
+              const seed = url.length * 977 + index * 131;
+              sizes[url] = { bytes: 40000 + (seed % 9000000), type: url.includes("video") ? "video/mp4" : "image/jpeg" };
+            });
+            return { ok: true, sizes };
+          }
+          return { ok: true };
+        }
+      }
+    };
+    let prefs = { motionMode: "full", collectorViewMode: "grid" };
+    globalThis.EagleSettings = {
+      ready: Promise.resolve(prefs),
+      get: () => ({ ...prefs }),
+      update: async (patch) => { prefs = { ...prefs, ...patch }; log(`设置已写入 ${JSON.stringify(patch)}`); return prefs; }
+    };
+    globalThis.EagleShared = { themeClass: () => "" };
+    globalThis.EagleMediaQueueUI = { showFeedback: (text) => log(`反馈：${text}`) };
+
+    function log(text) {
+      document.querySelector("#log").textContent += `\n${text}`;
+    }
+
+    // ---- 假数据 ----
+    const COLORS = ["#6757f5", "#f57c57", "#31b57a", "#d8489b", "#2f8fd8", "#c8a12d"];
+    function thumb(index) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">`
+        + `<rect width="120" height="120" fill="${COLORS[index % COLORS.length]}"/>`
+        + `<text x="60" y="72" font-size="42" fill="#fff" text-anchor="middle">${index}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+    let seq = 0;
+    let dataset = [];
+    function makeItems(count) {
+      const output = [];
+      for (let i = 0; i < count; i += 1) {
+        seq += 1;
+        const kind = seq % 7;
+        const isVideo = kind === 3;
+        output.push({
+          id: `post-${seq}`,
+          title: `这是第 ${seq} 条内容的正文标题，可能会比较长以测试截断效果`,
+          subtitle: `@author_${seq}`,
+          thumbnail: thumb(seq),
+          imageCount: kind === 3 || kind === 5 ? 0 : (seq % 4) + 1,
+          videoCount: isVideo ? 1 : 0,
+          gifCount: kind === 5 ? 1 : 0,
+          audioCount: kind === 6 ? 1 : 0,
+          // 部分条目自带免费信息（尺寸/时长/格式），其余靠探测补体积。
+          format: isVideo ? "MP4" : seq % 2 ? "JPG" : "",
+          width: seq % 3 === 0 ? 1920 : 0,
+          height: seq % 3 === 0 ? 1080 : 0,
+          duration: isVideo ? 96 + seq : 0,
+          sizeBytes: seq === 2 ? 1536000 : 0
+        });
+      }
+      return output;
+    }
+    dataset = makeItems(14);
+
+    function bigImage(index, label) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600">`
+        + `<rect width="900" height="600" fill="${COLORS[index % COLORS.length]}"/>`
+        + `<text x="450" y="330" font-size="120" fill="#fff" text-anchor="middle">${label}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+
+    let route = "/home";
+    globalThis.__provider = {
+      siteLabel: "测试站点",
+      supportsImageMode: true,
+      routeKey: () => route,
+      collect: () => dataset.map((item) => ({ ...item })),
+      probeUrls: (id) => {
+        const item = dataset.find((entry) => entry.id === id);
+        if (!item) return [];
+        const count = Math.max(1, item.imageCount);
+        const kindPath = item.videoCount ? "video" : "image";
+        return Array.from({ length: count }, (_, i) => `https://cdn.example.com/${kindPath}/${id}-${i}.bin`);
+      },
+      preview: (id) => {
+        const item = dataset.find((entry) => entry.id === id);
+        if (!item) return null;
+        const seq = Number(id.split("-")[1]) || 1;
+        return {
+          images: Array.from({ length: item.imageCount }, (_, i) => bigImage(seq + i, `${seq}-${i + 1}`)),
+          videos: item.videoCount || item.gifCount ? [{ poster: item.thumbnail, kind: item.gifCount ? "gif" : "video" }] : [],
+          title: item.title,
+          subtitle: item.subtitle,
+          website: "https://example.com/post/" + id
+        };
+      },
+      save: async (id, options) => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        saved.push(id);
+        log(`已入队 ${id}（多图模式：${options?.imageMode || "未传"}）`);
+        return { ok: true };
+      }
+    };
+  </script>
+  <script src="../collector-ui.js"></script>
+  <script>
+    globalThis.EaglePageCollector.registerProvider(globalThis.__provider);
+    document.querySelector("#open").addEventListener("click", () => {
+      globalThis.EaglePageCollector.open().then((r) => log(`面板已打开，${r.count} 条`));
+    });
+    document.querySelector("#append").addEventListener("click", () => {
+      dataset = dataset.concat(makeItems(6));
+      log("已追加 6 条，等待面板自动扫描…");
+      document.body.append(document.createElement("article"));
+    });
+    document.querySelector("#flood").addEventListener("click", () => {
+      dataset = dataset.concat(makeItems(40));
+      log("已灌入 40 条");
+      document.body.append(document.createElement("article"));
+    });
+    document.querySelector("#route").addEventListener("click", () => {
+      route = route === "/home" ? "/explore" : "/home";
+      dataset = makeItems(5);
+      log(`路由切到 ${route}`);
+      document.body.append(document.createElement("article"));
+    });
+  </script>
+</body>
+</html>

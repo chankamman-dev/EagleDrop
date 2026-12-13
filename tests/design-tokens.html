@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设计 token 一致性（plan 001）</title>
+<!-- plan 009：content.css 已拆分，顺序必须与 manifest 一致 -->
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-confirm.css">
+<link rel="stylesheet" href="../content-popover.css">
+<link rel="stylesheet" href="../content-buttons.css">
+<link rel="stylesheet" href="../content-share.css">
+<link rel="stylesheet" href="../content-sites.css">
+<link rel="stylesheet" href="../content-queue.css">
+<link rel="stylesheet" href="../content-collector.css">
+<link rel="stylesheet" href="../content-motion.css">
+<link rel="stylesheet" href="../picker.css">
+<link rel="stylesheet" href="../icons.css">
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  .eagle-collector-panel, .eagle-media-queue, .eagle-confirm-overlay { position: static !important; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">设计 token 一致性</h1>
+<div id="stage" style="height:0;overflow:hidden"></div>
+<div id="log">运行中…</div>
+
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const stage = document.querySelector("#stage");
+  stage.innerHTML = `
+    <div class="eagle-confirm-overlay"><i data-probe="--ec-accent"></i></div>
+    <div class="eagle-media-queue"><i data-probe="--eq-accent"></i></div>
+    <div class="eagle-collector-panel"><i data-probe="--collector-accent"></i></div>
+    <i id="global" data-probe="--eagle-accent"></i>
+  `;
+  // 直接读 --ec-accent 拿到的是未求值的 "var(--eagle-accent)"，比不出所以然。
+  // 让浏览器把它套进一个真实属性再读回来，得到的才是最终颜色。
+  const resolve = (probe) => {
+    probe.style.color = `var(${probe.dataset.probe})`;
+    return getComputedStyle(probe).color;
+  };
+  const probes = [...stage.querySelectorAll("[data-probe]")];
+  const colors = probes.map((p) => [p.dataset.probe, resolve(p)]);
+  colors.forEach(([name, value]) => say(`${name} = ${value}`));
+
+  const distinct = new Set(colors.map(([, v]) => v));
+  // 此前确认框 #6657f5、队列 #7655e8、采集面板 #6757f5 是三支不同的紫，
+  // 同屏出现队列面板与采集面板时肉眼就能看出不一致。
+  check("三个面板的主色与全局 token 完全一致", distinct.size, 1);
+
+  // 圆角尺度必须五档齐全，且逐档递增——缺一档说明 token 块被改坏了。
+  const root = getComputedStyle(document.documentElement);
+  const radii = ["xs", "sm", "md", "lg"].map((k) => parseInt(root.getPropertyValue(`--eagle-radius-${k}`), 10));
+  say(`圆角尺度 = ${radii.join(" / ")} + pill ${root.getPropertyValue("--eagle-radius-pill").trim()}`);
+  check("圆角四档都有值", radii.every((n) => Number.isFinite(n)), true);
+  check("圆角逐档递增", radii.every((n, i) => i === 0 || n > radii[i - 1]), true);
+  check("胶囊档存在", root.getPropertyValue("--eagle-radius-pill").trim().length > 0, true);
+
+  for (const name of ["--eagle-ease-out", "--eagle-ease-drawer", "--eagle-ease-spring",
+                      "--eagle-shadow-md", "--eagle-shadow-lg", "--eagle-duration-press"]) {
+    check(`${name} 已定义`, root.getPropertyValue(name).trim().length > 0, true);
+  }
+
+  // ---- 文本层：确认旧字面量真的被清干净了 ----
+  // 运行时检查只能证明"现在解析出来是一致的"，证明不了源码里没残留旧 hex；
+  // 残留的字面量下次改 token 时不会跟着变，是隐患。
+  // 009 之后组件样式散在各分片里，只查 content.css 会漏掉绝大部分声明。
+  const FILES = ["content.css", "content-confirm.css", "content-popover.css",
+                 "content-buttons.css", "content-share.css", "content-sites.css",
+                 "content-queue.css", "content-collector.css", "content-motion.css",
+                 "picker.css", "icons.css", "app-theme.css", "popup.css", "options.css", "history.css"];
+  const LEGACY = ["#6657f5", "#7655e8", "#7958ff", "#6757e8", "#6656e8",
+                  "120, 86, 255", "118, 85, 232", "121, 88, 255", "105, 74, 230"];
+  const texts = {};
+  for (const f of FILES) texts[f] = await (await fetch(`../${f}`)).text();
+
+  const leftovers = [];
+  for (const [file, text] of Object.entries(texts)) {
+    for (const legacy of LEGACY) {
+      // 只看声明，不看注释——注释里提到旧值是允许的。
+      const hits = text.split("\n")
+        .filter((line) => !line.trim().startsWith("/*") && !line.trim().startsWith("*"))
+        .filter((line) => line.includes(legacy));
+      if (hits.length) leftovers.push(`${file}: ${legacy} ×${hits.length}`);
+    }
+  }
+  check("所有 CSS 文件里没有残留的旧主色字面量", leftovers, []);
+
+  // 圆角字面量应当只剩 50%（真正的圆形元素）与 0；其余都该走 token。
+  // ⚠️ 这里必须校验**整个值**，不能只看是不是以 var( 开头。
+  // 第一版就是只匹配前缀，结果没看出批量替换把 "!important" 缺失时的 None
+  // 拼进了声明——content.css 里 45 处变成 `var(--eagle-radius-md)None;`，
+  // 是无效声明、浏览器整条丢弃，而断言照样 PASS。
+  const OK_RADIUS = /^(var\(--eagle-radius-(xs|sm|md|lg|pill)\)|var\(--burst-ring-radius[^)]*\)|50%|0|inherit)( *!important)?$/;
+  const rawRadii = [];
+  for (const [file, text] of Object.entries(texts)) {
+    for (const m of text.matchAll(/border-radius: *([^;]+);/g)) {
+      const value = m[1].trim();
+      if (OK_RADIUS.test(value)) continue;
+      rawRadii.push(`${file}: ${value}`);
+    }
+  }
+  check("圆角一律是合法的 token 或 50%/0", rawRadii, []);
+
+  // 同理，任何属性值里都不该出现 "None" 这种拼接残渣。
+  const junk = [];
+  for (const [file, text] of Object.entries(texts)) {
+    text.split("\n").forEach((line, i) => {
+      if (/\)None|undefined|NaN/.test(line)) junk.push(`${file}:${i + 1} ${line.trim()}`);
+    });
+  }
+  check("CSS 里没有模板拼接残渣", junk, []);
+
+  // 独立文档直接共享主色，不再分别维护三份副本。
+  check("主题引入全局 token", texts["app-theme.css"].startsWith('@import url("content.css")'), true);
+  for (const file of ["popup.css", "options.css", "history.css"]) {
+    check(file + " 共享主题且没有覆盖主色",
+      texts[file].startsWith('@import url("app-theme.css")') && !texts[file].includes("--eagle-accent:"), true);
+  }
+
+  say("");
+  say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+  window.__done = true; window.__failures = failures;
+</script>
+</body>
+</html>

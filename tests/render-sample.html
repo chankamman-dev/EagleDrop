@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分享卡样张（供肉眼比对排版）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 320px; display: block; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">分享卡样张</h1>
+<div id="cards" class="row">生成中…</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  // 六张覆盖不同形态的样张：前三张是文字排版（纯文字 / 带引用 / 短句大字号），
+  // 后三张是 025 的媒体呈现（两张竖图 / 四张混合比例 / 带视频封面）。
+  // headless 拉不到 pbs.twimg.com，媒体一律用 tests/fixtures/ 下的纯色位图——
+  // 它们由 tests/make-fixtures.js 生成，经本地 http 服务喂进取图管线。
+  const FIXTURE = (name) => `${location.origin}/tests/fixtures/${name}`;
+  const SAMPLES = [
+    {
+      name: "纯文字",
+      card: {
+        statusId: "2084579482602725478",
+        authorName: "Hisui Koh", handle: "@HisuiKoh", verified: false,
+        translationLabel: "翻译自 日语",
+        text: "真是的，那些超级依赖AI的人反而有时候太小看Codex了，这到底是怎么回事啊～～～\n"
+          + "Cursor和Claude Code都很厉害，各有各的强项这是肯定的，但Codex作为harness明显领先2～3代左右。全都用烂了之后就能明白了。",
+        website: "https://x.com/HisuiKoh/status/2084579482602725478",
+        datetime: new Date("2026-08-04T17:57:00+08:00").toISOString(),
+        metrics: { replies: "4", reposts: "16", likes: "212", bookmarks: "57", views: "3.6万" }
+      }
+    },
+    {
+      name: "带引用",
+      card: {
+        statusId: "2084824474768248857",
+        authorName: "Ian (伊恩)", handle: "@ianneo_ai", verified: true,
+        text: "坏消息：我们可能错过最后一波鸡蛋了\n\n以前每突破 100 万用户，就会触发一次重置，大家还能期待下一轮。"
+          + "现在 Tibo 说，早就超过 1100 万了，只是他们在 1000 万用户时停止公布了\n\n领鸡蛋的时代暂告一段落。各位，散了吧",
+        website: "https://x.com/ianneo_ai/status/2084824474768248857",
+        datetime: new Date("2026-08-05T10:11:00+08:00").toISOString(),
+        metrics: { replies: "5", reposts: "2", likes: "23", bookmarks: "2", views: "6,095" },
+        quotedTweet: {
+          authorName: "Tibo", handle: "@thsottiaux", verified: true,
+          text: "早就超过了，但我们在1000万时停止宣布了。",
+          datetime: new Date("2026-08-05T05:11:00+08:00").toISOString(),
+          website: "https://x.com/thsottiaux/status/1"
+        }
+      }
+    },
+    {
+      name: "短句大字号",
+      card: {
+        statusId: "3",
+        authorName: "Raffi", handle: "@raffichill", verified: true,
+        translationLabel: "翻译自 英语",
+        text: "忘了这个登陆页面有多有趣",
+        website: "https://x.com/raffichill/status/3",
+        datetime: new Date("2026-08-04T00:31:00+08:00").toISOString(),
+        metrics: { replies: "0", reposts: "4", likes: "177", views: "7,555" }
+      }
+    },
+    {
+      // 日文作者 + 中文译文正文：用户报告"字体效果很奇怪"的那张。
+      // 实测结论见 plans/README 的记录——**不是字体混排**（本机没装日文字体，
+      // 日文栈直接落到 YaHei），也不是缺超采样（1x 成品与 2x 渲染缩回逐像素相同）。
+      // 剩下的是 1080px 下 42px 中文字形的分辨率极限。留着这张做基准。
+      name: "日文作者中文译文",
+      card: {
+        statusId: "7",
+        authorName: "鷹村アオイC108(日)南\"Ⅰ\"-04a", handle: "@aoi_takamura", verified: true,
+        translationLabel: "翻译自 日语",
+        text: "大女儿看到了我在玩NIKKE，就解释说NIKKE是那些兵器少女们在战斗，于是\n\n"
+          + "大女儿：「应该被守护的地方没有被守护」\n\n说完就走开了。",
+        website: "https://x.com/aoi_takamura/status/2085698489183584420",
+        datetime: new Date("2026-08-07T20:04:00+08:00").toISOString(),
+        metrics: { replies: "47", reposts: "1,518", likes: "1.3万", bookmarks: "506", views: "68.7万" }
+      }
+    },
+    {
+      // 025 的第 1 条缺陷：改造前这两张 9:16 竖图被 contain 进 426×500 的死高槽，
+      // 左右各空 72px 灰底。改造后槽高按平均比例算并 cover 填满，不该再有灰边。
+      name: "两张竖图",
+      card: {
+        statusId: "4",
+        authorName: "竖图样张", handle: "@portrait", verified: false,
+        text: "两张 9:16 的手机截图并排。看左右两侧还有没有灰边。",
+        website: "https://x.com/portrait/status/4",
+        datetime: new Date("2026-08-07T09:00:00+08:00").toISOString(),
+        mediaUrls: [FIXTURE("portrait-9x16.png"), FIXTURE("portrait-9x16-b.png")],
+        metrics: { replies: "1", likes: "2" }
+      }
+    },
+    {
+      name: "四张混合比例",
+      card: {
+        statusId: "5",
+        authorName: "混合比例", handle: "@mixed", verified: false,
+        text: "竖图、横图、方图、超宽图各一张，2×2 排布。四个槽等高，不该有谁被压成一条缝。",
+        website: "https://x.com/mixed/status/5",
+        datetime: new Date("2026-08-07T09:10:00+08:00").toISOString(),
+        mediaUrls: [
+          FIXTURE("portrait-9x16.png"),
+          FIXTURE("landscape-16x9.png"),
+          FIXTURE("square.png"),
+          FIXTURE("wide-21x9.png")
+        ],
+        metrics: { replies: "3", likes: "40" }
+      }
+    },
+    {
+      // 025 的第 4 条：视频与 GIF 只画封面，分享出去看不出那是段视频。
+      // 第一张是图片（**不该**有角标），第二张是视频封面，第三张是 GIF 封面。
+      // 深色主题同时验证第 2 条：媒体底色跟随 theme.surfaceSubtle。
+      name: "带视频封面（深色）",
+      card: {
+        statusId: "6",
+        authorName: "视频角标", handle: "@video", verified: true,
+        text: "左边是普通图片，右边两个是视频与 GIF 的封面帧。只有后两个该有角标。",
+        website: "https://x.com/video/status/6",
+        datetime: new Date("2026-08-07T09:20:00+08:00").toISOString(),
+        mediaUrls: [
+          FIXTURE("square.png"),
+          FIXTURE("landscape-16x9.png"),
+          FIXTURE("wide-21x9.png")
+        ],
+        mediaKinds: ["image", "video", "gif"],
+        metrics: { replies: "6", likes: "88" }
+      },
+      overrides: { shareTheme: "dark" }
+    },
+    {
+      // Reddit 分享卡：右上角应是 snoo 轮廓（圆脸 + 天线 + 两只挖空的眼睛）。
+      name: "Reddit 卡",
+      card: {
+        site: "reddit",
+        statusId: "t3_abc123",
+        authorName: "r/programming", handle: "u/some_dev", verified: false,
+        text: "Why your abstraction is wrong\n\n"
+          + "重复代码的成本是线性的，错误抽象的成本是指数的。这段要够长，"
+          + "让卡片越过 620px 的画布下限，右上角的标识才好按几何取窗口去量。",
+        website: "https://www.reddit.com/r/programming/comments/abc123/",
+        datetime: new Date("2026-08-16T09:30:00+08:00").toISOString(),
+        metrics: { likes: "4.2k", replies: "318" }
+      }
+    },
+    {
+      // 微博分享卡：右上角应是「眼睛」轮廓而不是 X。
+      name: "微博卡",
+      card: {
+        site: "weibo",
+        statusId: "PabcDEF12",
+        authorName: "微博测试账号", handle: "@weibo_demo", verified: false,
+        text: "微博这边第一版分享卡：正文、作者、发布时间、来源链接与互动数据都在，"
+          + "右上角换成微博的来源标识。这段要够长，让卡片越过 620px 的画布下限。",
+        website: "https://weibo.com/1234567890/PabcDEF12",
+        datetime: new Date("2026-08-15T11:00:00+08:00").toISOString(),
+        metrics: { reposts: "128", replies: "64", likes: "1902" }
+      }
+    },
+    {
+      // 019：网页划词引用卡。要看的是——没有头像与 X logo，头部是「页面标题 + 站点名」
+      // 两行，左边一条竖色条做视觉锚点，页脚仍有出处链接与二维码。
+      name: "网页引用卡",
+      card: {
+        kind: "excerpt",
+        statusId: "excerpt-1",
+        authorName: "为什么你的抽象是错的——一份来自生产事故的复盘",
+        handle: "blog.example.com",
+        verified: false,
+        text: "重复代码的成本是线性的，错误抽象的成本是指数的。\n\n"
+          + "当你把两处看起来相似、实则演化方向不同的逻辑合并成一个函数，"
+          + "后来每一次需求分叉都会往这个函数里塞一个布尔参数。三个参数之后，"
+          + "没有人还能说清它到底在做什么。",
+        website: "https://blog.example.com/wrong-abstraction",
+        datetime: new Date("2026-08-14T16:00:00+08:00").toISOString(),
+        metrics: {}
+      }
+    },
+    {
+      // 019：围栏代码块。要看的是——等宽字、浅底、**前导缩进保留**、
+      // 超宽行截断而不是折行，以及代码块与前后正文的间距是否像同一段话。
+      name: "带代码块",
+      card: {
+        statusId: "9301",
+        authorName: "排版测试", handle: "@codeblock", verified: false,
+        text: "顺手记一下今天踩的坑：Windows 上 PowerShell 没有 && 这个链式操作符，"
+          + "写在一行里会直接报解析错误。\n\n```js\n"
+          + "if (Number.isFinite(n)) {\n"
+          + "    // 缩进必须原样保留，折行会把这层结构打散\n"
+          + "    return Math.round(Math.max(28, Math.min(52, n)));\n"
+          + "}\n"
+          + "const wayTooLongToFitInOneLine = someHelper(alpha, beta, gamma, delta, epsilon, zeta);\n"
+          + "```\n\n"
+          + "结论：要么用分号，要么 if ($?) { }。",
+        website: "https://x.com/codeblock/status/9301",
+        datetime: new Date("2026-08-14T15:20:00+08:00").toISOString(),
+        metrics: { replies: "6", reposts: "21", likes: "134", views: "1.8万" }
+      }
+    },
+    {
+      // 018：三条线程拼成一张长图。要看的是——背景是**一整块**连续渐变而不是三段重复，
+      // 卡片间距均匀，页脚（日期/链接/二维码）只在最后一张，互动数据每张都有。
+      name: "线程三条",
+      group: "thread",
+      cards: [0, 1, 2].map((index) => ({
+        statusId: `810${index}`,
+        authorName: "Hisui Koh", handle: "@HisuiKoh", verified: false,
+        text: [
+          "先说结论：把「让模型自己决定」当成默认答案，是这一年里我见过最贵的偷懒。",
+          "它省下的是你写规则的那半小时，换来的是每次输出都要人复核的长期成本，"
+            + "而且复核的人还得比模型更懂这件事——否则你根本不知道它错在哪。",
+          "所以真正该问的不是「模型能不能做决定」，而是「这个决定错了之后，谁来收拾、多久发现」。"
+        ][index],
+        website: `https://x.com/HisuiKoh/status/810${index}`,
+        datetime: new Date(`2026-08-1${index + 1}T09:0${index}:00+08:00`).toISOString(),
+        metrics: { replies: `${index + 2}`, reposts: `${index * 7 + 4}`, likes: `${index * 40 + 88}`, views: `${index + 1}.2万` }
+      }))
+    }
+  ];
+
+  async function run() {
+    await EagleSettings.ready;
+    // ?scale=2 出 2× 样张（plan 028 对比清晰度用）；缺省 1×，与历史样张逐字节可比。
+    const exportScale = new URLSearchParams(location.search).get("scale") === "2" ? 2 : 1;
+    await EagleSettings.update({
+      shareExportScale: exportScale, shareFormat: "png", shareTheme: "light",
+      shareBackground: "gradient", shareAspect: "auto",
+      showShareMetrics: true, showShareTranslationLabel: true,
+      showShareWatermark: false, showShareQrCode: true
+    });
+
+    const cards = document.querySelector("#cards");
+    cards.textContent = "";
+    const out = [];
+    for (const sample of SAMPLES) {
+      // sample.cards（复数）走长图管线；sample.card 走单卡。
+      const r = await dispatch(sample.cards
+        ? {
+          type: "RENDER_TWEET_GROUP_CARD",
+          cards: sample.cards,
+          group: sample.group || "thread",
+          overrides: sample.overrides || undefined
+        }
+        : {
+          type: "RENDER_TWEET_SHARE_CARD",
+          card: sample.card,
+          overrides: sample.overrides || undefined
+        });
+      if (!r?.ok) throw new Error(`${sample.name} 渲染失败: ${r?.error || "无响应"}`);
+      out.push({ name: sample.name, dataUrl: r.dataUrl });
+      const fig = document.createElement("figure");
+      const cap = document.createElement("figcaption");
+      cap.textContent = `${sample.name} · ${r.width}×${r.height}`;
+      const img = document.createElement("img");
+      img.src = r.dataUrl;
+      fig.append(cap, img);
+      cards.append(fig);
+    }
+    // 驱动脚本轮询这个变量，拿到后逐张取 dataUrl 落盘。
+    window.__samples = out;
+  }
+
+  run().catch((error) => {
+    document.querySelector("#cards").textContent = "出错: " + (error?.stack || error);
+  });
+</script>
+</body>
+</html>

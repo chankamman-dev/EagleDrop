@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>线程识别测试（连续同作者 · 引用推文不污染）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+  /* 假 DOM 不参与观感，藏起来但**不能 display:none**——
+     getBoundingClientRect 会全变 0，将来若加几何断言会莫名其妙地失败。 */
+  #stage { position: absolute; left: -9999px; top: 0; width: 600px; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">线程识别（018）</h1>
+<div id="stage"></div>
+<div id="log">运行中…</div>
+
+<script>
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, sendMessage: async () => ({}),
+      onMessage: { addListener: () => {} }, onInstalled: { addListener: () => {} } },
+    storage: { sync: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [] }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script src="../queue-ui.js"></script>
+<script src="../tweet-share-ui.js"></script>
+<script src="../content.js"></script>
+<script>
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const stage = document.querySelector("#stage");
+
+  // 按 X 的真实结构搭 article：作者行里一个指向自身的 status 链接（含 <time>），
+  // 这正是 getArticleStatusInfo 依赖的两个信号。
+  function article({ account, statusId, quoted = null, timeFirst = true }) {
+    const el = document.createElement("article");
+    const header = document.createElement("div");
+    const selfLink = document.createElement("a");
+    selfLink.setAttribute("href", `/${account}/status/${statusId}`);
+    const time = document.createElement("time");
+    time.textContent = "2026-08-14";
+    selfLink.append(time);
+    header.append(selfLink);
+
+    const body = document.createElement("div");
+    body.setAttribute("data-testid", "tweetText");
+    body.textContent = `${account} 的第 ${statusId} 条`;
+
+    // 引用卡：X 用 [role="link"] 容器 + User-Name 块，**不是**嵌套 article。
+    // 这正是 isOwnedByArticle 拦不住的那种结构。
+    let quoteEl = null;
+    if (quoted) {
+      quoteEl = document.createElement("div");
+      quoteEl.setAttribute("role", "link");
+      const name = document.createElement("div");
+      name.setAttribute("data-testid", "User-Name");
+      name.textContent = quoted.account;
+      const qLink = document.createElement("a");
+      qLink.setAttribute("href", `/${quoted.account}/status/${quoted.statusId}`);
+      const qTime = document.createElement("time");
+      qTime.textContent = "2026-08-13";
+      qLink.append(qTime);
+      const qText = document.createElement("div");
+      qText.setAttribute("data-testid", "tweetText");
+      qText.textContent = "被引用的内容";
+      quoteEl.append(name, qLink, qText);
+    }
+
+    // timeFirst=false 模拟详情页布局：引用卡排在自身时间戳**之前**，
+    // 于是 getArticleStatusInfo 的"第一个 time"落在引用卡里——污染就是这么发生的。
+    if (timeFirst) el.append(header, body, quoteEl || document.createComment(""));
+    else el.append(body, quoteEl || document.createComment(""), header);
+    return el;
+  }
+
+  function build(specs) {
+    stage.replaceChildren(...specs.map(article));
+  }
+
+  function run() {
+    const api = globalThis.EagleXThread;
+    if (!api?.collectThreadStatusIds) throw new Error("content.js 没有挂出 EagleXThread");
+    const collect = api.collectThreadStatusIds;
+
+    // ---- 1. 连续同作者 ----
+    build([
+      { account: "alice", statusId: "101" },
+      { account: "alice", statusId: "102" },
+      { account: "alice", statusId: "103" }
+    ]);
+    check("同一作者的三条连续推文全部收进来", collect("101"), ["101", "102", "103"]);
+
+    // ---- 2. 遇到他人回复即停止 ----
+    build([
+      { account: "alice", statusId: "201" },
+      { account: "alice", statusId: "202" },
+      { account: "bob", statusId: "203" },
+      { account: "alice", statusId: "204" }
+    ]);
+    check("在第一条他人回复处停止（不跳过去接后面的同作者）",
+      collect("201"), ["201", "202"]);
+
+    // ---- 3. 焦点在中段，前后都收 ----
+    build([
+      { account: "alice", statusId: "301" },
+      { account: "alice", statusId: "302" },
+      { account: "alice", statusId: "303" },
+      { account: "bob", statusId: "304" }
+    ]);
+    check("焦点在中段时向前也扩展", collect("302"), ["301", "302", "303"]);
+
+    // ---- 4. 单条推文 ----
+    build([
+      { account: "alice", statusId: "401" },
+      { account: "bob", statusId: "402" }
+    ]);
+    check("只有一条时返回自己（菜单据此不显示线程项）", collect("401"), ["401"]);
+
+    // ---- 5. 焦点不在页面上 ----
+    build([{ account: "alice", statusId: "501" }]);
+    check("找不到焦点推文时原样返回", collect("999"), ["999"]);
+
+    // ---- 6. 引用推文不污染（本页的核心）----
+    // alice 的三条里，中间那条引用了 bob。若线程识别把被引用的 bob 那条
+    // 当成本 article 的身份，线程就会在这里断掉，甚至把 bob 的 id 串进长图。
+    build([
+      { account: "alice", statusId: "601" },
+      { account: "alice", statusId: "602", quoted: { account: "bob", statusId: "88888" } },
+      { account: "alice", statusId: "603" }
+    ]);
+    check("带引用卡的推文不影响线程识别", collect("601"), ["601", "602", "603"]);
+    check("被引用的推文 id 没被串进线程", collect("601").includes("88888"), false);
+
+    // ---- 7. 详情页布局：引用卡排在自身时间戳之前 ----
+    // 这是 getArticleStatusInfo 真正会取错的情形——"第一个 time"落在引用卡里。
+    build([
+      { account: "alice", statusId: "701" },
+      { account: "alice", statusId: "702", quoted: { account: "bob", statusId: "77777" }, timeFirst: false },
+      { account: "alice", statusId: "703" }
+    ]);
+    const ordered = collect("701");
+    say(`引用卡在时间戳之前时收到：${JSON.stringify(ordered)}`);
+    check("引用卡排在时间戳之前时也不串号", ordered.includes("77777"), false);
+    // 光"不串号"不够：早期实现在这里直接返回 null，线程于是在带引用卡的那条断开，
+    // 只收到 701——不串号，但也没用。必须在引用卡之外重新找回本条自己的 id。
+    check("而且线程不因为这条带引用卡就断开", ordered, ["701", "702", "703"]);
+
+    // ---- 7b. 最危险的一种：引用**自己**的旧推文 ----
+    // 引用别人时，串号会因为 account 对不上而自然停住，看起来"没事"。
+    // 引用自己就没有这层保护了：被引用那条的 account 也是 alice，会被直接
+    // 当成线程的一员串进长图——而它可能是半年前的另一条推文。
+    build([
+      { account: "alice", statusId: "711" },
+      { account: "alice", statusId: "712", quoted: { account: "alice", statusId: "55555" }, timeFirst: false },
+      { account: "alice", statusId: "713" }
+    ]);
+    const selfQuote = collect("711");
+    say(`引用自己的旧推文时收到：${JSON.stringify(selfQuote)}`);
+    check("引用自己的旧推文不会把那条串进线程", selfQuote.includes("55555"), false);
+    check("引用自己时线程同样完整", selfQuote, ["711", "712", "713"]);
+
+    // ---- 8. articleOwnStatusInfo 单独的判定 ----
+    build([{ account: "alice", statusId: "801", quoted: { account: "bob", statusId: "66666" } }]);
+    const info = api.articleOwnStatusInfo(stage.querySelector("article"));
+    check("带引用卡时取到的是本条而不是被引用那条", info?.statusId, "801");
+    check("账号也取的是本条作者", info?.account, "alice");
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+
+  try {
+    run();
+  } catch (error) {
+    say(`FAIL  运行异常：${error?.stack || error}`, "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  }
+</script>
+</body>
+</html>

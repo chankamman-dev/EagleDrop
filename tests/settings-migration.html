@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设置 schema 迁移（plan 014 的 5 → 6、plan 028 的 6 → 7）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">设置 schema 迁移</h1>
+<div id="log">运行中…</div>
+
+<script>
+  // 模拟一份 schemaVersion:5 的旧设置，覆盖若干真实用户可能改过的字段，
+  // 并保留旧的 preferChineseTranslation 布尔字段以测试既有迁移分支仍生效。
+  const oldSyncPrefs = {
+    schemaVersion: 5,
+    saveDestination: "browser",
+    jpegQuality: 82,
+    stitchPreset: "card",
+    preferChineseTranslation: false,
+    showShareWatermark: false,
+    themeMode: "dark",
+    queueHistoryLimit: 40
+  };
+  globalThis.chrome = {
+    storage: {
+      sync: { get: async () => ({ preferences: oldSyncPrefs }), set: async () => {} },
+      local: { get: async () => ({ connectionPreferences: { eaglePort: 41599 } }), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    }
+  };
+</script>
+<script src="../settings.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  async function run() {
+    const values = await EagleSettings.ready;
+    const defaults = EagleSettings.DEFAULTS;
+
+    // ---- 1. schema 版本推进 ----
+    check("schemaVersion 已升到 7", values.schemaVersion, 7);
+
+    // ---- 2. 014 一次性写入的 13 个键，旧配置里没有，应当全部落到默认值 ----
+    // 014 的核心责任就是这一次 bump：normalize() 只有一处迁移分支，
+    // 分多轮 bump 会互相覆盖，所以这 13 个键必须一起进来。
+    const KEYS_014 = ["shareExportScale", "shareFormat", "shareTheme", "shareBackground",
+      "shareBackgroundColor", "showShareMetrics", "showShareTranslationLabel", "shareAspect",
+      "showShareQrCode", "clipHistoryEnabled", "clipHistoryLimit", "clipHistoryMaxMegabytes",
+      "clipHistoryRetentionDays"];
+    const wrong014 = KEYS_014.filter((k) => values[k] !== defaults[k]);
+    say(`014 新增键 ${KEYS_014.length} 个`);
+    check("新增键全部等于默认值", wrong014, []);
+
+    // ---- 3. 旧值必须原样保留 ----
+    // 迁移最容易出的错是"顺手把用户改过的值也重置了"。
+    const preserved = {
+      saveDestination: values.saveDestination,
+      jpegQuality: values.jpegQuality,
+      stitchPreset: values.stitchPreset,
+      showShareWatermark: values.showShareWatermark,
+      themeMode: values.themeMode,
+      queueHistoryLimit: values.queueHistoryLimit,
+      eaglePort: values.eaglePort
+    };
+    check("用户改过的旧值原样保留", preserved, {
+      saveDestination: "browser",
+      jpegQuality: 82,
+      stitchPreset: "card",
+      showShareWatermark: false,
+      themeMode: "dark",
+      queueHistoryLimit: 40,
+      eaglePort: 41599
+    });
+
+    // ---- 4. 布尔字段迁移成三态枚举 ----
+    // preferChineseTranslation: false → xTextMode: "original"
+    check("preferChineseTranslation:false 迁移为 xTextMode:original", values.xTextMode, "original");
+    check("旧布尔字段已不再出现在结果里", "preferChineseTranslation" in values, false);
+
+    // ---- 5. 后续版本追加的键也要有值 ----
+    // 020 加了剪藏历史相关键、023 给 shareBackground 加了 "none" 枚举。
+    // 从 schema 5 迁上来的用户同样要拿到这些默认值，不能是 undefined。
+    const LATER_KEYS = ["clipHistoryEnabled", "showVideoQualityMenu", "collectorImageMode",
+      "collectorGridColumns", "motionMode", "panelPosition"];
+    const missing = LATER_KEYS.filter((k) => values[k] === undefined);
+    check("后续版本追加的键都有值", missing, []);
+
+    // ---- 6. 枚举白名单包含 023 新增的 none ----
+    // 这条是防回归：023 给背景加了第四个值，若 ENUMS 漏改，normalize() 会把它打回默认。
+    const after = await EagleSettings.update({ shareBackground: "none" });
+    check("shareBackground 接受 none（023 新增）", after.shareBackground, "none");
+    const rejected = await EagleSettings.update({ shareBackground: "不存在的值" });
+    check("非法枚举被打回默认", rejected.shareBackground, defaults.shareBackground);
+
+    // ---- 7. 数值越界被夹回区间 ----
+    const clamped = await EagleSettings.update({ jpegQuality: 9999, clipHistoryLimit: -5 });
+    say(`越界写入后：jpegQuality=${clamped.jpegQuality} clipHistoryLimit=${clamped.clipHistoryLimit}`);
+    check("越界数值被夹进合法区间",
+      clamped.jpegQuality <= 100 && clamped.jpegQuality >= 1
+      && clamped.clipHistoryLimit >= 0, true);
+
+    // ---- 8. schema 6 → 7（plan 028）：分享图默认倍率 1× → 2× ----
+    await checkSchema7();
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  // 换一份存储桩重新加载 settings.js。settings.js 开头有「已存在就跳过」，先删掉全局。
+  async function loadWith(syncPrefs) {
+    const writes = [];
+    globalThis.chrome = {
+      storage: {
+        sync: {
+          get: async () => (syncPrefs ? { preferences: syncPrefs } : {}),
+          set: async (value) => { writes.push(value.preferences); }
+        },
+        local: { get: async () => ({}), set: async () => {} },
+        onChanged: { addListener: () => {} }
+      }
+    };
+    delete globalThis.EagleSettings;
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `../settings.js?fresh=${Math.random()}`;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("settings.js 重新加载失败"));
+      document.head.append(script);
+    });
+    return { settings: globalThis.EagleSettings, values: await globalThis.EagleSettings.ready, writes };
+  }
+
+  async function checkSchema7() {
+    say("");
+    say("--- schema 6 → 7（plan 028）---");
+    check("默认倍率为 2×", EagleSettings.DEFAULTS.shareExportScale, 2);
+
+    // 7 之前 update() 不写 schemaVersion、却会写全部其它键——这才是老用户 storage 的真实形状。
+    // 第 1 段的 schemaVersion: 5 是 014 时的假设，实际存档里从来没有这个键。
+    const legacy = await loadWith({ saveDestination: "browser", shareExportScale: 1, shareFormat: "webp" });
+    check("无版本号的旧存档：倍率 1 抬到 2", legacy.values.shareExportScale, 2);
+    check("无版本号的旧存档：其它值原样保留",
+      [legacy.values.saveDestination, legacy.values.shareFormat], ["browser", "webp"]);
+
+    const v6 = await loadWith({ schemaVersion: 6, shareExportScale: 1 });
+    check("schemaVersion 6 的存档：倍率 1 抬到 2", v6.values.shareExportScale, 2);
+
+    const v7 = await loadWith({ schemaVersion: 7, shareExportScale: 1 });
+    check("schemaVersion 7 的存档：用户显式选的 1× 不被改写", v7.values.shareExportScale, 1);
+
+    const empty = await loadWith(null);
+    check("从未存过设置：直接拿到 2×", empty.values.shareExportScale, 2);
+
+    // 完整往返：迁移后用户在设置页改回 1× → 落库带上版本号 → 下次加载仍是 1×。
+    // 这条撤掉 update() 写 schemaVersion 就会 FAIL：存档又没有版本号，1× 会被再次抬回 2×。
+    const roundTrip = await loadWith({ shareExportScale: 1 });
+    await roundTrip.settings.update({ shareExportScale: 1 });
+    const written = roundTrip.writes.at(-1) || {};
+    check("update() 把 schemaVersion 一并落库", written.schemaVersion, 7);
+    const reloaded = await loadWith(written);
+    check("改回 1× 之后重新加载仍是 1×", reloaded.values.shareExportScale, 1);
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

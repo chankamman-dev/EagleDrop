@@ -1,0 +1,221 @@
+/* content-popover.css — 统一弹出菜单主体（.eagle-popover-*）。
+   菜单的 @keyframes 与各站点的菜单配色覆盖在 content-sites.css 里——
+   拆分只做搬运，不调整规则的先后顺序，所以按原文件的连续区间切。
+
+   由 plan 009 从 content.css 拆出。**只做搬运，未改动任何一条规则。**
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+/* 统一弹出菜单：挂 body + fixed 定位，不受宿主容器 overflow/stacking 影响。 */
+.eagle-popover-menu {
+  position: fixed;
+  z-index: 2147483647;
+  display: grid;
+  width: min(306px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid rgba(28, 31, 40, 0.08);
+  border-radius: var(--eagle-radius-md);
+  background: rgb(255, 255, 255);
+  box-shadow: 0 22px 60px rgba(19, 22, 31, .18), 0 3px 12px rgba(19, 22, 31, .08);
+  overflow-x: hidden;
+  overflow-y: auto;
+  transform-origin: top right;
+  /* transform-origin 由 shared.js 按实际落点写入，这里只留兜底。 */
+  animation: eagle-menu-in 200ms var(--eagle-ease-out);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+}
+
+.eagle-popover-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 1px 2px 4px;
+  padding: 7px 7px 10px;
+  border-bottom: 1px solid rgba(28,31,40,.07);
+}
+
+.eagle-popover-heading > span:nth-child(2) {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.eagle-popover-heading strong {
+  color: rgb(24, 28, 37);
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.eagle-popover-heading small {
+  overflow: hidden;
+  color: rgb(113, 120, 133);
+  font-size: 9.5px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-popover-item {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 16px;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--eagle-radius-sm);
+  background: transparent;
+  color: rgb(15, 20, 25);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: background 120ms ease, color 120ms ease, transform 160ms var(--eagle-ease-out);
+  animation: eagle-menu-item-in 240ms var(--eagle-ease-out) both;
+}
+
+.eagle-popover-item:nth-of-type(2) { animation-delay: 16ms; }
+.eagle-popover-item:nth-of-type(3) { animation-delay: 32ms; }
+.eagle-popover-item:nth-of-type(4) { animation-delay: 48ms; }
+.eagle-popover-item:nth-of-type(5) { animation-delay: 64ms; }
+.eagle-popover-item:nth-of-type(6) { animation-delay: 125ms; }
+
+.eagle-popover-item[data-featured="true"] {
+  background: color-mix(in srgb, var(--eagle-accent) 7.5%, transparent);
+}
+
+.eagle-popover-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: var(--eagle-radius-sm);
+  background: rgba(116, 121, 133, .09);
+  color: rgb(94, 101, 116);
+  transition: background 160ms ease, color 160ms ease, transform 300ms var(--eagle-ease-out);
+}
+
+.eagle-popover-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.eagle-popover-brand {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--eagle-radius-xs);
+  background: linear-gradient(145deg, #5c6df3, #7653e8);
+  box-shadow: 0 6px 14px rgba(101,86,231,.22);
+  color: white;
+}
+
+.eagle-popover-brand svg {
+  width: 16px;
+  height: 16px;
+}
+
+.eagle-popover-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.eagle-popover-copy strong {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 680;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-popover-copy small {
+  overflow: hidden;
+  color: rgb(119, 126, 139);
+  font-size: 9.5px;
+  font-weight: 450;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eagle-popover-arrow {
+  color: rgb(151, 156, 166);
+  font-size: 20px;
+  line-height: 1;
+  transition: transform 280ms var(--eagle-ease-out);
+}
+
+.eagle-popover-item:hover,
+.eagle-popover-item:focus-visible {
+  background: color-mix(in srgb, var(--eagle-accent) 10%, transparent);
+  color: var(--eagle-accent-strong);
+  outline: none;
+  transform: translateX(2px);
+}
+
+.eagle-popover-item:hover .eagle-popover-icon,
+.eagle-popover-item:focus-visible .eagle-popover-icon {
+  background: color-mix(in srgb, var(--eagle-accent) 14%, transparent);
+  color: currentColor;
+  transform: scale(1.07) rotate(-3deg);
+}
+
+.eagle-popover-item:hover .eagle-popover-arrow,
+.eagle-popover-item:focus-visible .eagle-popover-arrow {
+  transform: translateX(2px);
+}
+
+.weibo-eagle-menu .eagle-popover-item:hover,
+.weibo-eagle-menu .eagle-popover-item:focus-visible {
+  background: rgba(255, 130, 0, 0.12);
+  color: rgb(194, 84, 0);
+}
+
+.eagle-popover-menu.eagle-theme-dark {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgb(30, 33, 39);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-heading {
+  border-bottom-color: rgba(255,255,255,.09);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-heading strong {
+  color: rgb(240, 242, 246);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-heading small,
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-copy small {
+  color: rgb(157, 164, 177);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-item {
+  color: rgb(231, 233, 234);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-item[data-featured="true"] {
+  background: rgba(139, 108, 255, .12);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-icon {
+  background: rgba(255,255,255,.08);
+  color: rgb(181, 186, 198);
+}
+
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-item:hover,
+.eagle-popover-menu.eagle-theme-dark .eagle-popover-item:focus-visible {
+  background: rgba(139, 108, 255, 0.22);
+  color: rgb(196, 177, 255);
+}
+
+.weibo-eagle-menu.eagle-theme-dark .eagle-popover-item:hover,
+.weibo-eagle-menu.eagle-theme-dark .eagle-popover-item:focus-visible {
+  background: rgba(255, 130, 0, 0.22);
+  color: rgb(255, 168, 90);
+}

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分享图 Markdown 导出（plan 014）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">分享图 Markdown 导出</h1>
+<div id="log">运行中…</div>
+
+<script>
+  const clipboardWrites = [];
+  // navigator.clipboard 是浏览器原生只读 getter，直接赋值不会生效，必须用 defineProperty 覆盖。
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text) => { clipboardWrites.push(text); },
+      write: async () => {}
+    }
+  });
+  const svgSample = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#fff"/></svg>`;
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgSample)}`;
+  globalThis.chrome = {
+    runtime: {
+      id: "mock",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: () => {} },
+      sendMessage: async (message) => message.type === "RENDER_TWEET_SHARE_CARD"
+        ? { ok: true, dataUrl, width: 10, height: 10, filename: "推文分享图.png", mimeType: "image/png" }
+        : { ok: true }
+    },
+    storage: {
+      sync: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    }
+  };
+  globalThis.EagleShared = { themeClass: () => "", playFeedbackSound: () => {} };
+  globalThis.EagleMediaQueueUI = { showFeedback: () => {} };
+</script>
+<script src="../settings.js"></script>
+<script src="../tweet-share-ui.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function run() {
+    await EagleSettings.ready;
+    const card = {
+      authorName: "测试作者", handle: "@author",
+      text: "第一行正文\n第二行正文",
+      website: "https://x.com/author/status/1",
+      datetime: "2026-08-03T10:00:00.000Z",
+      quotedTweet: { authorName: "被引用者", handle: "@quoted", text: "被引用的内容" }
+    };
+
+    const opened = EagleTweetShareUI.open(card);
+    await sleep(200);
+
+    const button = Array.from(document.querySelectorAll(".eagle-share-action"))
+      .find((b) => b.textContent === "复制 Markdown");
+    check("找得到「复制 Markdown」按钮", Boolean(button), true);
+    if (!button) throw new Error("按钮缺失，后续断言无从谈起");
+
+    button.click();
+    await sleep(200);
+    check("写了一次剪贴板", clipboardWrites.length, 1);
+
+    const md = clipboardWrites[0] || "";
+    say("导出结果：\n" + md.split("\n").map((l) => "  │ " + l).join("\n"));
+
+    // 面向机器可读场景的引用格式：写笔记 / 发 issue 时比图片更有用。
+    check("正文每一行都被引用起来", md.includes("> 第一行正文") && md.includes("> 第二行正文"), true);
+    // 引用推文是嵌套引用（两层 >），层级要看得出来。
+    check("引用推文用两层引用嵌套", md.includes("> > 被引用的内容"), true);
+    check("引用推文标注了作者", md.includes("被引用者") && md.includes("@quoted"), true);
+    // 署名行带链接，粘进笔记后可回溯来源。
+    check("署名行是 Markdown 链接", /—— \[.*\]\(https:\/\/x\.com\/author\/status\/1\)/.test(md), true);
+    check("署名行含作者与 handle", md.includes("测试作者") && md.includes("@author"), true);
+    // 日期直接用 card.datetime 的 ISO 原值，不做本地化格式化——
+    // 本地化后的字符串在不同时区/语言下不一致，不适合当机器可读的引用。
+    check("日期用 ISO 原值而非本地化格式", md.includes("2026-08-03T10:00:00.000Z"), true);
+
+    // ---- 无引用推文时不该冒出空的嵌套引用 ----
+    EagleTweetShareUI.close();
+    await sleep(250);
+    clipboardWrites.length = 0;
+    const opened2 = EagleTweetShareUI.open({ ...card, quotedTweet: null });
+    await sleep(200);
+    Array.from(document.querySelectorAll(".eagle-share-action"))
+      .find((b) => b.textContent === "复制 Markdown")?.click();
+    await sleep(200);
+    const plain = clipboardWrites[0] || "";
+    check("没有引用推文时不出现两层引用", plain.includes("> >"), false);
+    check("正文与署名仍在", plain.includes("> 第一行正文") && plain.includes("@author"), true);
+
+    EagleTweetShareUI.close();
+    await Promise.allSettled([opened, opened2]);
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

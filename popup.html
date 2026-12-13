@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN" class="eagle-ui">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EagleDrop</title>
+    <link rel="stylesheet" href="icons.css">
+    <link rel="stylesheet" href="popup.css">
+    <!-- 选图面板与内容脚本共用同一套样式，保证两条路径视觉一致。 -->
+    <link rel="stylesheet" href="picker.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <div id="brandMark" class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-copy">
+          <h1>EagleDrop</h1>
+          <p>网页媒体采集器</p>
+        </div>
+        <button id="eagleState" class="connection-chip checking" type="button" title="正在检测 Eagle 连接">
+          <span class="connection-indicator" aria-hidden="true"><span></span></span>
+          <span id="eagleStateText">检测中</span>
+        </button>
+        <button id="settingsButton" class="icon-button" type="button" aria-label="打开设置" title="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.25A3.25 3.25 0 1 0 12 8.75a3.25 3.25 0 0 0 0 6.5Z"/><path d="M19.2 13.1a7.6 7.6 0 0 0 .05-1.1 7.6 7.6 0 0 0-.05-1.1l2-1.55-2-3.46-2.46 1a8.4 8.4 0 0 0-1.9-1.1L14.5 3h-5l-.34 2.79a8.4 8.4 0 0 0-1.9 1.1l-2.46-1-2 3.46 2 1.55A7.6 7.6 0 0 0 4.75 12c0 .37.02.74.05 1.1l-2 1.55 2 3.46 2.46-1a8.4 8.4 0 0 0 1.9 1.1L9.5 21h5l.34-2.79a8.4 8.4 0 0 0 1.9-1.1l2.46 1 2-3.46-2-1.55Z"/></svg>
+        </button>
+      </header>
+
+      <nav class="tabs" aria-label="弹窗页面">
+        <button class="tab-button is-active" type="button" data-tab="save" aria-selected="true"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3"/></svg>保存</button>
+        <button class="tab-button" type="button" data-tab="queue" aria-selected="false">
+          <svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10"/></svg>队列 <span id="queueBadge" class="tab-badge" hidden>0</span>
+        </button>
+        <button class="tab-button" type="button" data-tab="history" aria-selected="false"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8.5 8.5 0 1 1 .8 6M3 5v5h5M12 7v5l3 2"/></svg>记录</button>
+        <span class="tab-indicator" aria-hidden="true"></span>
+      </nav>
+
+      <section id="savePanel" class="tab-panel is-active" data-panel="save">
+        <p id="connectionNotice" class="connection-notice" role="alert" hidden></p>
+        <div id="pageCard" class="page-card">
+          <div class="page-intro eagle-scene">
+            <div class="page-card-topline">
+              <span id="sitePill" class="site-pill">当前页面</span>
+              <span id="pageSupport" class="support-state">正在识别</span>
+            </div>
+            <h2 id="pageTitle">读取当前页面…</h2>
+          </div>
+          <p id="pageDescription">正在判断这里是否可以直接保存媒体。</p>
+
+          <div id="saveControls" class="save-controls" hidden>
+            <label class="save-mode-field" for="saveModeSelect">
+              <span id="saveModeTitle">保存方式</span>
+              <select id="saveModeSelect"></select>
+            </label>
+            <p id="saveModeDescription" class="save-mode-description"></p>
+            <button id="pickImagesButton" class="secondary-button" type="button" hidden>
+              <span id="pickImagesLabel">选择要保存的图片…</span>
+            </button>
+          </div>
+
+          <div class="page-actions">
+            <button id="saveButton" class="primary-button" type="button" disabled>
+              <span class="primary-label">保存当前页面媒体</span>
+              <span class="primary-arrow" aria-hidden="true"></span>
+            </button>
+            <button id="scanPageButton" class="secondary-button" type="button" title="打开采集面板挑选；滚动与懒加载时会持续累计" hidden>
+              <span class="collector-launch-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 9h8v6H8z"/></svg></span>
+              <span>挑选页面媒体</span>
+            </button>
+          </div>
+        </div>
+
+        <details class="quick-preferences" id="quickPreferences">
+          <summary>
+            <span><strong>快捷偏好</strong><small>保存位置、长图与正文</small></span>
+            <span class="quick-preferences-chevron" aria-hidden="true"><svg class="eagle-line" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span>
+          </summary>
+          <div class="quick-action-grid">
+            <button id="quickDestinationButton" class="quick-destination" type="button">
+              <span class="quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v9m0 0 3-3m-3 3-3-3M5 16v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg></span>
+              <span><strong>保存到 Eagle</strong><small>点击切换到下载目录</small></span>
+            </button>
+            <label class="quick-toggle quick-toggle-compact" for="quickConfirmBeforeSave">
+              <span class="quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.2 17 19 7.5"/></svg></span>
+              <span><strong>保存前确认</strong><small>标题与标签</small></span>
+              <span class="mini-switch"><input id="quickConfirmBeforeSave" type="checkbox" data-quick-setting="confirmBeforeSave"><i></i></span>
+            </label>
+          </div>
+          <div class="quick-select-grid">
+            <label><span>长图样式</span><select data-quick-setting="stitchPreset"><option value="compact">紧凑</option><option value="card">卡片</option><option value="dark">深色</option><option value="custom">自定义</option></select></label>
+            <label><span>X 正文</span><select data-quick-setting="xTextMode"><option value="original">原文</option><option value="translated">译文</option><option value="bilingual">双语</option></select></label>
+          </div>
+          <button id="allSettingsButton" class="quick-all-settings" type="button">全部设置 <span aria-hidden="true">↗</span></button>
+        </details>
+
+        <p id="status" class="status" aria-live="polite">
+          自动选择高质量媒体；X 有中文译文时优先写入注释。
+        </p>
+      </section>
+
+      <section id="queuePanel" class="tab-panel" data-panel="queue" hidden>
+        <div class="queue-summary">
+          <div>
+            <strong>保存队列</strong>
+            <span id="queueSummary">当前没有任务</span>
+          </div>
+          <span id="queuePulse" class="queue-pulse" aria-hidden="true"></span>
+        </div>
+        <div id="queueList" class="queue-list">
+          <div class="queue-empty">
+            <img src="icons/mascot.webp" alt="">
+            <strong>还没有保存任务</strong>
+            <p>在网页中采集或保存后，进度会显示在这里。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="historyPanel" class="tab-panel" data-panel="history" hidden>
+        <div class="queue-summary">
+          <div>
+            <strong>剪藏记录</strong>
+            <span id="historySummary">正在读取…</span>
+          </div>
+        </div>
+        <div id="historyList" class="history-list"></div>
+        <button id="openHistoryPage" class="secondary-button" type="button">
+          <span>查看全部记录 <span aria-hidden="true">↗</span></span>
+        </button>
+      </section>
+    </main>
+    <script src="settings.js"></script>
+    <script src="shared.js"></script>
+    <!-- history-db.js 是 ES module，会 defer 到文档解析后执行；
+         popup.js 必须同为 module 才能保证它先于 popup.js 完成赋值。
+         settings.js / shared.js 是普通脚本，仍先于两个 module 运行。 -->
+    <script type="module" src="history-db.js"></script>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

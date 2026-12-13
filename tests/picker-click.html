@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>勾选浮层点击穿透测试（capture 阶段拦截）</title>
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-share.css">
+<style>
+  body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+  article, .cmt { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin: 10px 0; width: 520px; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; margin-top: 12px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:16px">勾选浮层：点击能不能穿过站点的 capture 拦截</h1>
+<div id="stage"></div>
+<div id="log">运行中…</div>
+
+<script>
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, sendMessage: async () => ({}),
+      onMessage: { addListener: () => {} }, onInstalled: { addListener: () => {} } },
+    storage: { sync: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [] }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script>
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say((ok ? "PASS  " : "FAIL  ") + label + (ok ? "" : "\n        expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual)), ok ? "pass" : "fail");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const stage = document.querySelector("#stage");
+  for (let i = 0; i < 4; i += 1) {
+    const el = document.createElement(i === 0 ? "article" : "div");
+    if (i > 0) el.className = "cmt";
+    el.textContent = i === 0 ? "主贴（恒选中）" : ("可勾选项 " + i);
+    stage.append(el);
+  }
+  const items = Array.from(stage.children);
+
+  // 这就是 X 与微博都在做的事：在 capture 阶段拦掉页面上的点击，
+  // 免得点到卡片空白处触发它们自己的路由跳转。
+  // 站点脚本先于扩展加载，所以它们的监听器**排在前面**。
+  let intercepting = true;
+  document.addEventListener("click", (event) => {
+    if (!intercepting) return;
+    event.stopPropagation();
+  }, true);
+  window.addEventListener("pointerdown", (event) => {
+    if (!intercepting) return;
+    event.stopPropagation();
+  }, true);
+
+  async function run() {
+    await EagleSettings.ready;
+    const picked = EagleShared.createNodePicker({
+      collect: () => items.map((element, index) => ({
+        key: "k" + index, element, locked: index === 0
+      })),
+      lockedTitle: "主贴，必选"
+    });
+    await sleep(200);
+    const boxes = Array.from(document.querySelectorAll(".eagle-reply-check"));
+    check("四个复选框都建出来了", boxes.length, 4);
+    check("主贴那个是锁定态", boxes[0].classList.contains("is-locked"), true);
+    check("主贴默认已选中", boxes[0].dataset.checked, "true");
+    check("其余默认未选中", boxes[1].dataset.checked, "false");
+
+    // 真正的点击：站点在 capture 阶段 stopPropagation 的情况下，还能不能勾上。
+    boxes[1].click();
+    await sleep(60);
+    check("站点拦截时仍能勾选（这正是线上点不动的那条）", boxes[1].dataset.checked, "true");
+
+    boxes[1].click();
+    await sleep(60);
+    check("再点一次能取消", boxes[1].dataset.checked, "false");
+
+    // 用真实鼠标事件走一遍完整链路，click() 是合成调用绕过了传播。
+    const rect = boxes[2].getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, composed: true,
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    boxes[2].dispatchEvent(new PointerEvent("pointerdown", opts));
+    boxes[2].dispatchEvent(new PointerEvent("pointerup", opts));
+    boxes[2].dispatchEvent(new MouseEvent("click", opts));
+    await sleep(60);
+    check("派发真实事件序列也能勾上", boxes[2].dataset.checked, "true");
+
+    check("锁定项点了不会取消", (boxes[0].click(), boxes[0].dataset.checked), "true");
+
+    EagleShared.closeNodePicker();
+    await picked;
+    check("关闭后浮层清干净", document.querySelectorAll(".eagle-reply-check").length, 0);
+
+    say("");
+    say(failures ? ("=== " + failures + " 项失败 ===") : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    globalThis.__failures = failures;
+    globalThis.__done = true;
+  }
+  run().catch((e) => {
+    say("FAIL  运行异常：" + (e && e.stack || e), "fail");
+    say("=== 1 项失败 ===", "fail");
+    globalThis.__failures = 1;
+    globalThis.__done = true;
+  });
+</script>
+</body>
+</html>

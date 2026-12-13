@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' data: blob:">
+<title>剪藏历史写入点集成测试（plan 020）</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 14px; border-radius: 8px; max-width: 960px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1>剪藏历史写入点集成测试（plan 020）</h1>
+<p>加载真实的 <code>background.js</code>，通过真实的 <code>chrome.runtime.onMessage</code> 监听器触发
+<code>RENDER_TWEET_SHARE_CARD</code> / <code>SAVE_GENERATED_TO_EAGLE</code>，验证历史记录被正确写入与回填，
+以及无痕窗口与总开关的隐私约束确实生效。</p>
+<div id="log">运行中…</div>
+<script>
+  const listeners = [];
+  // 可变的设置存储，用于在测试中切换 clipHistoryEnabled。
+  let syncPrefs = {};
+  globalThis.chrome = {
+    runtime: {
+      id: "mock-ext-id",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      sendMessage: async () => ({}),
+      getPlatformInfo: async () => ({})
+    },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({ preferences: syncPrefs }), set: async (v) => { syncPrefs = v.preferences || {}; } },
+      onChanged: { addListener: () => {} }
+    },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: {
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}),
+      create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" })
+    },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  // sender 可带 tab.incognito，用于验证无痕不记录
+  function dispatch(message, sender = {}) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) {
+        const maybeAsync = fn(message, sender, (response) => resolve(response));
+        if (maybeAsync === true) handled = true;
+      }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  import * as History from "../history-db.js";
+
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+
+  const card = {
+    statusId: "12345",
+    authorName: "测试作者", handle: "@tester", verified: false,
+    text: "剪藏历史集成测试卡片。",
+    website: "https://x.com/tester/status/12345",
+    datetime: new Date().toISOString()
+  };
+
+  async function run() {
+    await EagleSettings.ready;
+    await History.clearAll();
+
+    // --- 1. 生成分享图即记录（用户可能只复制不保存） ---
+    const rendered = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    check("生成返回 ok", rendered?.ok, true);
+    check("返回带 historyId", typeof rendered?.historyId === "string" && rendered.historyId.length > 0, true);
+    let stats = await History.stats();
+    check("生成后历史 +1", stats.count, 1);
+
+    const entry = await History.getEntry(rendered.historyId);
+    check("记录 kind 为 share-card", entry?.kind, "share-card");
+    check("未保存时 destination 为 none", entry?.destination, "none");
+    check("分享图保留完整 fileBlob", entry?.fileBlob instanceof Blob, true);
+    check("分享图保留缩略图", entry?.thumbBlob instanceof Blob, true);
+    check("分享图保留可重渲染 payload", entry?.payload?.statusId, "12345");
+    check("fileBlob 可还原（大小 > 0）", entry?.fileBlob?.size > 0, true);
+
+    // --- 2. 随后保存到 Eagle：应回填同一条，不新增 ---
+    await dispatch({
+      type: "SAVE_GENERATED_TO_EAGLE",
+      dataUrl: rendered.dataUrl,
+      historyId: rendered.historyId,
+      item: { name: "集成测试", website: card.website, annotation: "", tags: [] }
+    });
+    stats = await History.stats();
+    check("保存到 Eagle 后仍为 1 条（未新增）", stats.count, 1);
+    // 注：本页没有真实 Eagle 服务器，addItemToEagle 会失败，
+    // 所以 destination 仍为 none —— 这是正确行为（保存失败不该谎报已存）。
+    const afterSave = await History.getEntry(rendered.historyId);
+    check("保存失败时 destination 不被谎报", afterSave?.destination, "none");
+
+    // 直接验证回填逻辑本身（绕过 Eagle 连接）
+    await History.patchEntry(rendered.historyId, { destination: "eagle", eagleItemIds: ["ITEMX"] });
+    const backfilled = await History.getEntry(rendered.historyId);
+    check("patchEntry 能把 destination 改为 eagle", backfilled?.destination, "eagle");
+    check("patchEntry 保留了 fileBlob", backfilled?.fileBlob instanceof Blob, true);
+    check("回填后 count 仍为 1", (await History.stats()).count, 1);
+
+    // --- 2.5 重复生成同一条推文只留一条 ---
+    // 1.30.0 的「编辑外观」每改一次就重渲染一次，而当时每次渲染都新增一条历史，
+    // 用户一轮下来刷出十几条同一推文的重复记录。两条防线都要在：
+    // ① 弹窗带回 historyId 时回填那一条；② 没带时按 sourceKey 找同一条推文。
+    const again = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card, historyId: rendered.historyId });
+    check("带 historyId 重渲染不新增", (await History.stats()).count, 1);
+    check("带 historyId 重渲染返回同一条", again?.historyId, rendered.historyId);
+    const noId = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    check("不带 historyId 但同一推文也不新增（按 sourceKey 合并）", (await History.stats()).count, 1);
+    check("按 sourceKey 命中的仍是同一条", noId?.historyId, rendered.historyId);
+    const stillBackfilled = await History.getEntry(rendered.historyId);
+    check("重渲染不覆盖已回填的 destination", stillBackfilled?.destination, "eagle");
+    check("重渲染不覆盖 eagleItemIds", stillBackfilled?.eagleItemIds?.[0], "ITEMX");
+    // 换一条推文仍应新增。
+    await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: { ...card, statusId: "67890" } });
+    check("不同推文正常新增", (await History.stats()).count, 2);
+    await History.clearAll();
+    await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+
+    // --- 3. 无痕窗口不记录 ---
+    await History.clearAll();
+    await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card }, { tab: { incognito: true } });
+    check("无痕窗口不写入历史", (await History.stats()).count, 0);
+
+    // --- 4. 总开关关闭后不记录 ---
+    await EagleSettings.update({ clipHistoryEnabled: false });
+    await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    check("clipHistoryEnabled=false 时不写入", (await History.stats()).count, 0);
+
+    await EagleSettings.update({ clipHistoryEnabled: true });
+    await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    check("重新开启后恢复写入", (await History.stats()).count, 1);
+
+    // --- 5. 生成失败不应留下残缺记录 ---
+    await History.clearAll();
+    const bad = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: null });
+    check("card 为 null 时仍能生成（走默认值）或明确失败", typeof bad?.ok === "boolean", true);
+
+    await History.clearAll();
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

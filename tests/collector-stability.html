@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>采集面板：虚拟列表、连续滚动、快照生命周期</title>
+<meta http-equiv="Content-Security-Policy" content="img-src 'self' data:; connect-src 'self'">
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-collector.css">
+<style>.eagle-collector-panel { height: 510px; transition: none !important; }</style>
+<main></main><pre id="log"></pre>
+<script>
+  const stage = document.querySelector("main");
+  const saved = [];
+  const probes = [];
+  globalThis.chrome = {
+    runtime: { id: "test", onMessage: { addListener() {} }, sendMessage: async ({urls}) => {
+      if (urls) probes.push(urls);
+      return { ok: true, sizes: {} };
+    } },
+    storage: { sync: { get: async () => ({}) }, local: { get: async () => ({}) }, onChanged: { addListener() {} } }
+  };
+  globalThis.EagleMediaQueueUI = {
+    registerButton() {},
+    enqueue: async payload => { saved.push(payload); return { ok: true }; }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../shared.js"></script>
+<script src="../collector-ui.js"></script>
+<script src="../content.js"></script>
+<script>
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const ui = EaglePageCollector;
+  const panel = () => document.querySelector(".eagle-collector-panel.is-open");
+  const rows = () => panel().querySelectorAll(".eagle-collector-item");
+  const row = id => panel().querySelector('[data-eagle-item-id="' + id + '"]');
+  const log = document.querySelector("#log");
+  function check(label, ok) {
+    if (!ok) throw Error(label);
+    log.textContent += "PASS " + label + "\n";
+  }
+  function page(start, n) {
+    const posts = Array.from({length:n}, (_,i) => {
+      const id = start+i;
+      const el = document.createElement("article");
+      el.innerHTML = '<div data-testid="User-Name">alice</div>'
+        + '<a href="/alice/status/' + id + '"><time>now</time></a>'
+        + '<div data-testid="tweetText">Post ' + id + '</div>'
+        + '<a href="/alice/status/' + id + '/photo/1"><img src="/tests/fixtures/square.png?post=' + id + '"></a>';
+      return el;
+    });
+    stage.replaceChildren(...posts);
+  }
+  async function refresh() {
+    panel().querySelector(".eagle-collector-refresh").click();
+    await wait(0);
+  }
+  async function run() {
+    await EagleSettings.ready;
+    page(1,20);
+    stage.firstChild.insertAdjacentHTML("afterbegin",
+      '<div role="link"><div data-testid="User-Name">other</div><a href="/other/status/987"><time>old</time></a>'
+      + '<a href="/other/status/987/photo/1"><img src="/tests/fixtures/landscape-16x9.png"></a></div>');
+    await ui.open();
+    check("引用卡在时间戳之前仍只收录外层帖子", rows().length === 20 && row(1) && !row(987));
+    panel().querySelector(".eagle-collector-toggle").click();
+    const first = row(1);
+    first.querySelector("input").click();
+    page(21,20);
+    const churn = setInterval(() => stage.lastChild.append(document.createTextNode(" ")), 55);
+    await wait(900);
+    clearInterval(churn);
+    check("不断有 DOM 变化时仍自动累计", rows().length === 40);
+    const grid = panel().querySelector(".eagle-collector-list");
+    const firstRect = row(1).getBoundingClientRect();
+    check("密集网格缩略图不重叠", firstRect.height > 0 && row(5).getBoundingClientRect().top >= firstRect.bottom);
+    grid.scrollTop = grid.scrollHeight;
+    check("末行不被保存栏遮挡", row(40).getBoundingClientRect().bottom <= panel().querySelector("footer").getBoundingClientRect().top);
+    grid.scrollTop = 0;
+    for (let i=41; i<=501; i+=20) { page(i,20); await refresh(); }
+    check("520 条轮换后只保留 400 行", rows().length === 400 && row(520) && !row(2));
+    check("勾选行没有重新创建", row(1) === first && first.querySelector("input").checked);
+    panel().querySelector(".eagle-collector-save").click();
+    await wait(50);
+    check("离屏首条仍可入队且没有混入引用图片", saved.length === 1 &&
+      saved[0].sourceKey === "x:1" && saved[0].imageUrls.length === 1 && saved[0].imageUrls[0].endsWith("?post=1"));
+    history.replaceState(null, "", "/another-route");
+    page(800,1);
+    await refresh();
+    check("换页隔离", rows().length === 1 && row(800) && !row(1));
+    ui.close();
+    probes.length = 0;
+    ui.registerProvider({
+      collect: () => Array.from({length:7},(_,i)=>({id:String(i),imageCount:4})),
+      probeUrls: id => [1,2,3,4].map(j=>"https://example.org/" + id + "/" + j)
+    });
+    await ui.open();
+    await wait(100);
+    check("体积探测每批不超过 16 个，28 个地址均只探测一次",
+      probes.every(arr => arr.length <= 16) && probes.flat().length === 28 && new Set(probes.flat()).size === 28);
+    ui.close();
+    log.textContent += "全部通过: true";
+  }
+  run().catch(e => {log.textContent += "FAIL " + e.stack;}).finally(() => { window.__done = true; });
+</script>

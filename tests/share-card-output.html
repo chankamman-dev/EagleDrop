@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' data: blob:">
+<title>EagleDrop 分享图输出测试（plan 014 / 028）</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; max-width: 900px; }
+</style>
+</head>
+<body>
+<h1>分享图输出测试（plan 014 / 028）</h1>
+<p>通过真实 <code>chrome.runtime.onMessage</code> 监听器调用 <code>renderTweetShareCard</code>，
+用 <code>EagleSettings.update()</code> 切换 <code>shareExportScale</code> / <code>shareFormat</code> 后重新生成，
+验证导出尺寸与格式实际生效，并校验 <code>SAVE_GENERATED_TO_EAGLE</code> 对非 PNG 格式已放行。
+plan 028 起默认倍率为 2×，超采样档位按画布面积与单边上限选择。</p>
+<div id="log">运行中…</div>
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: {
+      id: "mock-ext-id",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      sendMessage: async () => ({})
+    },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: {
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [],
+      sendMessage: async () => ({}),
+      create: async () => ({ id: 1 }),
+      remove: async () => {},
+      get: async () => ({ status: "complete" })
+    },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) {
+        const maybeAsync = fn(message, {}, (response) => resolve(response));
+        if (maybeAsync === true) handled = true;
+      }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  import { pickShareRenderScale } from "../background.js";
+  const log = document.querySelector("#log");
+  const lines = [];
+  const say = (t) => { lines.push(t); log.textContent = lines.join("\n"); };
+
+  const baseCard = {
+    authorName: "测试用户", handle: "@test", verified: false,
+    text: "输出格式与倍率测试卡片。",
+    website: "https://x.com/test/status/1",
+    datetime: new Date().toISOString()
+  };
+
+  async function run() {
+    await EagleSettings.ready;
+
+    // 1) 默认设置：plan 028 起为 2x + png，走"原生 2x 绘制直出"分支（renderScale 也是 2）
+    let r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: baseCard });
+    say("默认/png: " + JSON.stringify({ ok: r?.ok, w: r?.width, h: r?.height, mime: r?.mimeType, ext: r?.filename?.split(".").pop() }));
+    const defaultIs2x = r.width === 2160 && r.scaleLimited === false;
+
+    // 2) 显式切到 1x + png，尺寸应减半
+    await EagleSettings.update({ shareExportScale: 1, shareFormat: "png" });
+    r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: baseCard });
+    say("1x/png: " + JSON.stringify({ ok: r?.ok, w: r?.width, h: r?.height, mime: r?.mimeType, ext: r?.filename?.split(".").pop() }));
+    const size1x = r.dataUrl.length;
+    const width1x = r.width === 1080;
+
+    // 3) webp 格式，1x
+    await EagleSettings.update({ shareExportScale: 1, shareFormat: "webp" });
+    r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: baseCard });
+    say("1x/webp: " + JSON.stringify({ ok: r?.ok, w: r?.width, h: r?.height, mime: r?.mimeType, ext: r?.filename?.split(".").pop() }));
+    const webpDataUrl = r.dataUrl;
+    const webpMimeOk = r.mimeType === "image/webp" && r.filename.endsWith(".webp");
+    const webpSmallerThanPng = r.dataUrl.length < size1x;
+
+    // 4) jpeg 格式
+    await EagleSettings.update({ shareFormat: "jpeg" });
+    r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: baseCard });
+    say("1x/jpeg: " + JSON.stringify({ ok: r?.ok, w: r?.width, h: r?.height, mime: r?.mimeType, ext: r?.filename?.split(".").pop() }));
+    const jpegOk = r.mimeType === "image/jpeg" && r.filename.endsWith(".jpg");
+
+    // 6) 超采样档位（plan 028）。默认 80MP、单边上限取 min(32767, maxCanvasHeight=30000)。
+    // 阈值是算出来的而不是拍的：2× 时 2H ≤ 30000 → H ≤ 15000；1.75× 时 ceil(1.75H) ≤ 30000 → H ≤ 17142。
+    const limits = { maxCanvasMegapixels: 80, maxCanvasHeight: 30000 };
+    const ladder = [
+      ["旧阈值 4200 之上的长单卡仍是 2×", pickShareRenderScale(1080, 4500, limits), 2],
+      ["H=15000 仍是 2×", pickShareRenderScale(1080, 15000, limits), 2],
+      ["H=15001 先降到 1.75 而不是 1.5", pickShareRenderScale(1080, 15001, limits), 1.75],
+      ["H=17143 才降到 1.5", pickShareRenderScale(1080, 17143, limits), 1.5],
+      ["H=30001 连 1× 都放不下 → 0", pickShareRenderScale(1080, 30001, limits), 0],
+      ["面积先顶到上限时按面积降（20MP，H=5000）", pickShareRenderScale(1080, 5000, { maxCanvasMegapixels: 20, maxCanvasHeight: 30000 }), 1.75],
+      ["用户「最大高度」超过浏览器上限时以 32767 为准", pickShareRenderScale(1080, 17000, { maxCanvasMegapixels: 160, maxCanvasHeight: 60000 }), 1.75]
+    ];
+    const ladderFails = ladder.filter(([, actual, expected]) => actual !== expected);
+    ladder.forEach(([label, actual, expected]) => say(`${actual === expected ? "PASS" : "FAIL"}  ${label}：${actual}（期望 ${expected}）`));
+
+    // 7) 端到端降档：把面积上限压到 20MP，三条长推文的长图（自然高 > 4629）放不下 2×。
+    // 要 2× 时应降到 1.75 直出（1890 宽）并标 scaleLimited；要 1× 时照常 1080、不标。
+    const longText = "这是一段用来把卡片撑高的长正文，覆盖中英文混排 mixed text，确保每张卡都足够高。".repeat(14);
+    const tallCards = [0, 1, 2].map((i) => ({ ...baseCard, statusId: `90${i}`, text: longText }));
+    await EagleSettings.update({ maxCanvasMegapixels: 20, shareExportScale: 2, shareFormat: "png" });
+    r = await dispatch({ type: "RENDER_TWEET_GROUP_CARD", cards: tallCards, group: "thread" });
+    say("20MP/2x 长图: " + JSON.stringify({ ok: r?.ok, w: r?.width, h: r?.height, scaleLimited: r?.scaleLimited, error: r?.error }));
+    const naturalHeight = r?.ok ? Math.round(r.height / 1.75) : 0;
+    const tallIsTall = naturalHeight > 4629;
+    const limitedOk = Boolean(r?.ok && r.width === 1890 && r.scaleLimited === true);
+    await EagleSettings.update({ shareExportScale: 1 });
+    r = await dispatch({ type: "RENDER_TWEET_GROUP_CARD", cards: tallCards, group: "thread" });
+    say("20MP/1x 长图: " + JSON.stringify({ ok: r?.ok, w: r?.width, h: r?.height, scaleLimited: r?.scaleLimited }));
+    const unlimitedOk = Boolean(r?.ok && r.width === 1080 && r.scaleLimited === false);
+    await EagleSettings.update({ maxCanvasMegapixels: 80, shareExportScale: 1, shareFormat: "webp" });
+
+    // 5) SAVE_GENERATED_TO_EAGLE 应接受 webp 前缀（放宽后的校验）
+    const saveWebp = await dispatch({
+      type: "SAVE_GENERATED_TO_EAGLE",
+      dataUrl: webpDataUrl,
+      item: { name: "webp 测试", website: "", annotation: "", tags: [] }
+    });
+    // без真实 Eagle 服务器，findEagleServer 会失败——只要不是因为"不是 PNG"被拒绝即可视为前缀校验已放宽
+    const prefixRelaxed = saveWebp?.error !== "没有收到可保存的 PNG 图片数据。" && saveWebp?.error !== "没有收到可保存的图片数据。";
+    say("SAVE_GENERATED_TO_EAGLE(webp) 前缀校验放宽: " + prefixRelaxed + "（实际错误，预期是连接失败非格式拒绝：" + saveWebp?.error + "）");
+
+    say("\n=== 结论 ===");
+    say("默认即 2x 直出(2160): " + defaultIs2x);
+    say("显式 1x 输出 1080: " + width1x);
+    say("超采样档位全部符合: " + (ladderFails.length === 0));
+    say("测试长图确实越过 2× 面积线（自然高 " + naturalHeight + "）: " + tallIsTall);
+    say("画布放不下 2× 时降到 1.75 直出并标 scaleLimited: " + limitedOk);
+    say("要 1× 时不受影响、不标 scaleLimited: " + unlimitedOk);
+    say("webp mimeType/扩展名正确: " + webpMimeOk);
+    say("webp 体积小于同卡片 PNG: " + webpSmallerThanPng);
+    say("jpeg mimeType/扩展名正确: " + jpegOk);
+    say("非 PNG 格式前缀校验已放宽: " + prefixRelaxed);
+
+    const allPass = defaultIs2x && width1x && ladderFails.length === 0 && tallIsTall && limitedOk && unlimitedOk
+      && webpMimeOk && webpSmallerThanPng && jpegOk && prefixRelaxed;
+    say("\n全部通过: " + allPass);
+    window.__done = true;
+  }
+
+  run().catch((error) => { say("运行出错: " + (error?.stack || error)); window.__done = true; });
+</script>
+</body>
+</html>

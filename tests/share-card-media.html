@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分享图媒体呈现测试（槽比例 · 主题底色 · 引用封顶 · 视频角标）</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
+  figcaption { font-size: 12px; margin-bottom: 6px; color: #444; }
+  img { max-width: 200px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; flex: 1 1 420px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">分享图媒体呈现（plan 025）</h1>
+<div class="row">
+  <div id="cards" class="row"></div>
+  <div id="log">运行中…</div>
+</div>
+
+<script>
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: { id: "mock", getURL: (p) => "/" + p, onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} }, sendMessage: async () => ({}), getPlatformInfo: async () => ({}) },
+    storage: { session: { get: async () => ({}), set: async () => {} }, local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} }, onChanged: { addListener: () => {} } },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [], sendMessage: async () => ({}), create: async () => ({ id: 1 }), remove: async () => {}, get: async () => ({ status: "complete" }) },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) { if (fn(message, {}, resolve) === true) handled = true; }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  // 同一个模块 URL，这里拿到的是上面那份已经注册好消息监听的实例，不会重复执行。
+  import { QUOTED_BODY_MAX_HEIGHT } from "../background.js";
+
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  function checkTrue(label, actual, detail = "") {
+    if (!actual) failures += 1;
+    say(`${actual ? "PASS" : "FAIL"}  ${label}` + (actual ? "" : `\n        ${detail}`), actual ? "pass" : "fail");
+  }
+
+  // headless 拉不到 pbs.twimg.com。素材用 tests/fixtures/ 下的纯色位图，
+  // 由 tests/make-fixtures.js 生成，经本地 http 服务喂进真实的取图管线。
+  const FIXTURE = (name) => `${location.origin}/tests/fixtures/${name}`;
+  const PORTRAIT = FIXTURE("portrait-9x16.png");     // 540×960
+  const PORTRAIT_B = FIXTURE("portrait-9x16-b.png"); // 540×960，换色避开按 URL 去重
+  const LANDSCAPE = FIXTURE("landscape-16x9.png");   // 960×540
+  const SQUARE = FIXTURE("square.png");              // 800×800
+  const WIDE = FIXTURE("wide-21x9.png");             // 1050×450
+
+  const base = {
+    statusId: "1",
+    authorName: "媒体测试", handle: "@media", verified: false,
+    text: "媒体呈现测试用的正文。",
+    website: "https://x.com/media/status/1",
+    datetime: new Date("2026-08-07T09:00:00+08:00").toISOString(),
+    metrics: {}
+  };
+
+  async function render(card, overrides) {
+    const r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card: { ...base, ...card }, overrides });
+    if (!r?.ok) throw new Error(`渲染失败: ${r?.error || "无响应"}`);
+    return r;
+  }
+
+  // 把 dataUrl 解回像素。断言全部基于**最终产物**，不复用绘制侧的任何坐标计算。
+  async function toPixels(result) {
+    const bitmap = await createImageBitmap(await (await fetch(result.dataUrl)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, data: context.getImageData(0, 0, bitmap.width, bitmap.height).data };
+  }
+
+  // tolerance 默认 0：主题里有好几个色与旧的浅灰只差 3（浅色 surfaceSubtle #f4f6f9、
+  // 深色 textPrimary #eef0f3），放宽容差会把它们一并数进去，断言就变成了空转。
+  function countColor(pixels, [r, g, b], tolerance = 0) {
+    let count = 0;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      if (Math.abs(pixels.data[i] - r) <= tolerance
+        && Math.abs(pixels.data[i + 1] - g) <= tolerance
+        && Math.abs(pixels.data[i + 2] - b) <= tolerance) count += 1;
+    }
+    return count;
+  }
+
+  // 两张同尺寸产物的差异区域。用来证明角标"只多画了一小块、位置在槽中心"，
+  // 而不是去反推绘制侧自己算出来的坐标（tests/README 的第 1 条经验）。
+  function diffBox(a, b) {
+    let count = 0;
+    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+    for (let y = 0; y < a.height; y += 1) {
+      for (let x = 0; x < a.width; x += 1) {
+        const i = (y * a.width + x) * 4;
+        if (a.data[i] === b.data[i] && a.data[i + 1] === b.data[i + 1] && a.data[i + 2] === b.data[i + 2]) continue;
+        count += 1;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+    return { count, minX, minY, maxX, maxY, width: maxX - minX + 1, height: maxY - minY + 1 };
+  }
+
+  function show(name, result) {
+    const fig = document.createElement("figure");
+    const cap = document.createElement("figcaption");
+    cap.textContent = `${name} · ${result.width}×${result.height}`;
+    const img = document.createElement("img");
+    img.src = result.dataUrl;
+    fig.append(cap, img);
+    document.querySelector("#cards").append(fig);
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      shareExportScale: 1, shareFormat: "png", shareTheme: "light",
+      shareBackground: "none", shareAspect: "auto",
+      showShareMetrics: false, showShareTranslationLabel: false,
+      showShareWatermark: false, showShareQrCode: false
+    });
+
+    // ---- 一、槽高随素材比例变化 ----------------------------------------
+    // 改造前 2 图槽固定 500px、4 图固定 340×2+12，与素材比例无关。
+    const twoPortrait = await render({ mediaUrls: [PORTRAIT, PORTRAIT_B] });
+    const twoLandscape = await render({ mediaUrls: [LANDSCAPE, WIDE] });
+    show("两竖图", twoPortrait);
+    show("两横图", twoLandscape);
+    checkTrue(
+      "两张竖图的卡片比两张横图高（槽高不再是写死的 500）",
+      twoPortrait.height > twoLandscape.height + 200,
+      `竖 ${twoPortrait.height} vs 横 ${twoLandscape.height}`
+    );
+
+    // 竖图组要被上限 720 夹住：(960-12)/2 × (960/540) = 843 > 720。
+    // 横图组要被下限 320 托住：(960-12)/2 × 平均比例 0.496 = 235 < 320。
+    // 两张卡片除媒体块外完全相同，高度差即两个槽高之差。
+    check("竖图槽高触上限、横图槽高触下限（高度差 = 720 − 320）",
+      twoPortrait.height - twoLandscape.height, 400);
+
+    const fourMixed = await render({ mediaUrls: [PORTRAIT, LANDSCAPE, SQUARE, WIDE] });
+    show("四图混合", fourMixed);
+    // 2×2 夹的是整块高度：(960-12)/2 × 平均比例 1.05 × 2 + 12 = 1008 → 夹到 820。
+    check("四图 2×2 整块高度夹到上限 820",
+      fourMixed.height - twoLandscape.height, 500);
+
+    // 在导出的成品中量不同底色的实际图像比例，不能只量槽高。旧 cover 会裁掉图像两端。
+    const threeMixed = await render({ mediaUrls: [LANDSCAPE, PORTRAIT, WIDE] });
+    for (const [name, result] of [["双图", twoPortrait], ["三图", threeMixed], ["四图", fourMixed]]) {
+      const pixels = await toPixels(result);
+      for (const [color, ratio] of [[0x3f6df4, 9 / 16], [0x7647eb, 21 / 9]]) {
+        if (result === twoPortrait && color === 0x7647eb) continue;
+        let left = pixels.width, top = pixels.height, right = -1, bottom = -1;
+        for (let i = 0; i < pixels.data.length; i += 4) {
+          const rgb = (pixels.data[i] << 16) | (pixels.data[i + 1] << 8) | pixels.data[i + 2];
+          if (rgb !== color) continue;
+          const x = (i / 4) % pixels.width, y = Math.floor(i / 4 / pixels.width);
+          left = Math.min(left, x); right = Math.max(right, x);
+          top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+        const w = right - left + 1, h = bottom - top + 1;
+        checkTrue(name + " 保持原图比例 " + ratio.toFixed(2),
+          w > 50 && h > 50 && Math.abs(w / h / ratio - 1) < 0.025, w + "×" + h);
+      }
+    }
+
+    // ---- 二、媒体底色跟随主题 ------------------------------------------
+    // 改造前 contain 的露出部分写死浅灰 #f1f3f6。引用卡的槽是固定高度的，
+    // 喂超宽图必然留出上下两条空带——正是那个浅灰会出现的地方。
+    const quotedWide = {
+      authorName: "被引用", handle: "@quoted",
+      text: "引用推文正文。",
+      datetime: new Date("2026-08-06T09:00:00+08:00").toISOString(),
+      website: "https://x.com/quoted/status/2",
+      mediaUrls: [WIDE, LANDSCAPE]
+    };
+    const darkQuoted = await render({ quotedTweet: quotedWide }, { shareTheme: "dark" });
+    show("深色·引用带图", darkQuoted);
+    const darkPixels = await toPixels(darkQuoted);
+    check("深色渲染中不存在旧的浅灰媒体底色（#f1f3f6）", countColor(darkPixels, [0xf1, 0xf3, 0xf6]), 0);
+    // 正面证据：留白带用的是 dark 主题的 surfaceSubtle #1e2127。
+    // 引用卡底色本身也是这个值，所以这里只证明"确实是主题色"，
+    // 与上一条的"不是浅灰"合起来才构成完整判定。
+    checkTrue("深色渲染中存在主题的 surfaceSubtle 底色（#1e2127）",
+      countColor(darkPixels, [0x1e, 0x21, 0x27]) > 1000,
+      `实际像素数 ${countColor(darkPixels, [0x1e, 0x21, 0x27])}`);
+
+    // 这里**不**对浅色主题做同样的断言。浅色 surfaceSubtle 是 #f4f6f9，与旧的
+    // 硬编码浅灰只差 3，抗锯齿会在边缘上凑出几十个恰好等于旧值的像素
+    // （实测 27 个）。设一条"少于 100 个就算过"的阈值只是让断言看起来存在，
+    // 判不出真问题——旧值在浅色下本来也几乎看不出差别，缺陷只在深色主题下成立。
+
+    // ---- 三、引用推文正文封顶 ------------------------------------------
+    // 改造前引用正文可以排到 48 行 × 39px = 1872px。
+    const longQuote = (count) => ({
+      authorName: "长引用", handle: "@long",
+      text: "引用推文的长正文。".repeat(count),
+      datetime: new Date("2026-08-06T09:00:00+08:00").toISOString(),
+      website: "https://x.com/long/status/3"
+    });
+    const quote400 = await render({ quotedTweet: longQuote(400) });
+    const quote1600 = await render({ quotedTweet: longQuote(1600) });
+    show("超长引用", quote400);
+    check("引用正文封顶：正文再长四倍，卡片高度不变", quote400.height, quote1600.height);
+    const quoteShort = await render({ quotedTweet: longQuote(1) });
+    // 封顶值 750 / 行高 39 = 19 行。封顶后引用卡比单行引用最多高出 19 行的量。
+    checkTrue("引用正文占用的高度不超过 QUOTED_BODY_MAX_HEIGHT",
+      quote400.height - quoteShort.height <= QUOTED_BODY_MAX_HEIGHT,
+      `实际多出 ${quote400.height - quoteShort.height}px，上限 ${QUOTED_BODY_MAX_HEIGHT}px`);
+    check("QUOTED_BODY_MAX_HEIGHT 是主正文上限的一半", QUOTED_BODY_MAX_HEIGHT, 750);
+
+    // ---- 四、视频 / GIF 角标 -------------------------------------------
+    // 判定方式是"同一张卡片换 mediaKinds 前后做像素差"，不去反推绘制坐标。
+    const mediaCard = { mediaUrls: [SQUARE, LANDSCAPE] };
+    const asImages = await render({ ...mediaCard, mediaKinds: ["image", "image"] });
+    const asVideo = await render({ ...mediaCard, mediaKinds: ["image", "video"] });
+    const asGif = await render({ ...mediaCard, mediaKinds: ["image", "gif"] });
+    const noKinds = await render(mediaCard);
+    show("第二张是视频", asVideo);
+    show("第二张是 GIF", asGif);
+
+    const imagePixels = await toPixels(asImages);
+    const videoPixels = await toPixels(asVideo);
+    const gifPixels = await toPixels(asGif);
+    const noKindsPixels = await toPixels(noKinds);
+
+    check("角标不改变卡片尺寸", [asVideo.width, asVideo.height], [asImages.width, asImages.height]);
+    check("mediaKinds 缺省时与全部按图片处理的结果逐像素相同（不猜类型）",
+      diffBox(imagePixels, noKindsPixels).count, 0);
+
+    const videoDiff = diffBox(imagePixels, videoPixels);
+    checkTrue("video 角标确实画出了像素", videoDiff.count > 500, `差异像素 ${videoDiff.count}`);
+    // 圆形角标：差异区域应当接近正方形，且落在右侧那个槽的中心区域。
+    checkTrue("video 角标是居中的圆形（差异区宽高比接近 1）",
+      Math.abs(videoDiff.width - videoDiff.height) <= 4,
+      `差异区 ${videoDiff.width}×${videoDiff.height}`);
+    checkTrue("video 角标直径夹在 44–88px",
+      videoDiff.width >= 44 && videoDiff.width <= 88,
+      `实际 ${videoDiff.width}px`);
+    checkTrue("video 角标只出现在右侧槽（差异区完全在画布右半边）",
+      videoDiff.minX > imagePixels.width / 2,
+      `差异区 x 从 ${videoDiff.minX} 起，画布宽 ${imagePixels.width}`);
+    // 角标中心必须有白色三角，否则就只是一个黑圆。
+    checkTrue("video 角标里有白色三角",
+      countColor(videoPixels, [0xff, 0xff, 0xff], 2) - countColor(imagePixels, [0xff, 0xff, 0xff], 2) > 200,
+      "白色像素相对图片版没有增加");
+
+    const gifDiff = diffBox(imagePixels, gifPixels);
+    checkTrue("gif 角标确实画出了像素", gifDiff.count > 200, `差异像素 ${gifDiff.count}`);
+    checkTrue("gif 角标是横向标签而不是圆（宽明显大于高）",
+      gifDiff.width > gifDiff.height * 1.5,
+      `差异区 ${gifDiff.width}×${gifDiff.height}`);
+    checkTrue("gif 角标贴在槽的左下角（差异区在画布右半边的下半部）",
+      gifDiff.minX > imagePixels.width / 2 && gifDiff.maxY > imagePixels.height / 2,
+      `差异区 x ${gifDiff.minX}–${gifDiff.maxX}，y ${gifDiff.minY}–${gifDiff.maxY}`);
+
+    // 左侧槽是普通图片：两版之间它一个像素都不该变。
+    checkTrue("普通图片槽没有被盖上任何角标",
+      videoDiff.minX > 0 && gifDiff.minX > 0 && videoDiff.count < 12000,
+      `video 差异 ${videoDiff.count} 像素，起始 x ${videoDiff.minX}`);
+
+    say(`\n全部通过: ${failures === 0}（失败 ${failures} 项）`, failures === 0 ? "pass" : "fail");
+    window.__failures = failures;
+    window.__done = true;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    say("\n全部通过: false", "fail");
+    window.__failures = 1;
+    window.__done = true;
+  });
+</script>
+</body>
+</html>

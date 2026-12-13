@@ -1,0 +1,83 @@
+/* content.css — 全局设计 token 与跨组件的通用规则。
+   **必须排在 manifest css 数组的第一位**：其余分片都引用这里的 --eagle-* 变量。
+
+   由 plan 009 从 content.css 拆出。**只做搬运，未改动任何一条规则。**
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+/* ---- 全局设计 token（plan 001）----------------------------------------
+   同一个产品此前有三套互不复用的 token 和四个几乎相同的紫：
+   确认框那支与采集面板那支只差一个字符（末位 6 和 7），几乎确定是笔误——
+   没有人会刻意选两个肉眼无法区分的紫。同屏出现队列面板与采集面板时看得出来。
+   注释里不写出旧 hex 的字面量，免得 plan 的 grep 校验被自己的注释污染。
+
+   ⚠️ 这块挂在 :root 上，而 content.css 会被注入到任意站点，等于往宿主页面的
+   根元素上加自定义属性。这是有意的取舍：全部走 --eagle-* 前缀，与站点自身
+   变量撞名的概率可以忽略；换成"挂在每个组件根上"则要重复四份、且 icons.css
+   与 picker.css 没有自己的组件根可挂。
+   icons.css / picker.css 与本文件同属宿主页面文档，共用这一份。
+   弹窗、设置与记录页通过 app-theme.css 引入本文件。 */
+:root {
+  /* 主色 */
+  --eagle-accent: #5049d9;
+  --eagle-accent-soft: #ebeaff;
+  --eagle-accent-strong: #4038bd;
+  --eagle-ink: #171e43;
+  --eagle-subtle: #5b6685;
+  --eagle-paper: #fff;
+  --eagle-sky: #f4f6fe;
+  --eagle-cloud: #ebeffa;
+  --eagle-edge: #dfe4f3;
+  --eagle-teal: #087562;
+  --eagle-mint: #d9f7ee;
+  --eagle-action: linear-gradient(118deg, #4663ed, #5941da);
+  --eagle-lift: 0 3px 7px rgba(44,40,132,.05), 0 8px 20px rgba(57,65,132,.04);
+
+  /* 圆角尺度 */
+  --eagle-radius-xs: 8px;
+  --eagle-radius-sm: 12px;
+  --eagle-radius-md: 16px;
+  --eagle-radius-lg: 22px;
+  --eagle-radius-pill: 999px;
+
+  /* 阴影尺度 */
+  --eagle-shadow-sm: 0 6px 18px rgba(18, 23, 38, .08);
+  --eagle-shadow-md: 0 18px 48px rgba(18, 23, 38, .16);
+  --eagle-shadow-lg: 0 28px 90px rgba(18, 23, 38, .22);
+
+  /* 缓动：进出场用 ease-out，屏内移动用 ease-in-out，抽屉用 drawer 曲线。
+     原本有 32 条不同的 cubic-bezier，其中五条肉眼无法区分。 */
+  --eagle-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --eagle-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --eagle-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* 保留仓库原有的签名弹性曲线，仅用于刻意的弹性时刻 */
+  --eagle-ease-spring: cubic-bezier(.2, .82, .24, 1);
+
+  /* 时长 */
+  --eagle-duration-press: 160ms;
+  --eagle-duration-hover: 160ms;
+  --eagle-duration-popover: 200ms;
+  --eagle-duration-panel: 300ms;
+}
+
+:root.eagle-ui[data-theme="dark"], .eagle-collector-panel.eagle-theme-dark {
+  --eagle-ink: #f3f5ff;
+  --eagle-subtle: #b1bbd8;
+  --eagle-paper: #202741;
+  --eagle-sky: #13182c;
+  --eagle-cloud: #2b3453;
+  --eagle-edge: #374164;
+  --eagle-teal: #74e5c8;
+  --eagle-mint: #153e40;
+  --eagle-lift: 0 6px 18px rgba(0,0,0,.14);
+  --eagle-accent-soft: #313765;
+  --eagle-accent: #b2b6ff;
+}
+
+.tweet-eagle-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: 1px;
+  margin-right: 2px;
+}

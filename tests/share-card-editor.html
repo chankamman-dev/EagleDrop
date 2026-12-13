@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>分享图弹窗「编辑外观」测试</title>
+<!-- plan 009：content.css 已拆分，顺序必须与 manifest 一致 -->
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../content-confirm.css">
+<link rel="stylesheet" href="../content-popover.css">
+<link rel="stylesheet" href="../content-buttons.css">
+<link rel="stylesheet" href="../content-share.css">
+<link rel="stylesheet" href="../content-sites.css">
+<link rel="stylesheet" href="../content-queue.css">
+<link rel="stylesheet" href="../content-collector.css">
+<link rel="stylesheet" href="../content-motion.css">
+<style>
+  body { margin: 0; padding: 20px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; }
+  .pass { color: #6ee7a8; } .fail { color: #ff8b8b; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px;margin:0 0 10px">分享图弹窗「编辑外观」</h1>
+<div id="log">运行中…</div>
+
+<script>
+  // 1×1 PNG，够 <img> 加载即可；本测试不校验像素，只校验控件与消息。
+  const TINY_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const sent = [];
+  let storageSync = {};
+  globalThis.chrome = {
+    runtime: {
+      id: "mock",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: () => {} },
+      async sendMessage(message) {
+        sent.push(message);
+        const isCard = message.type === "RENDER_TWEET_SHARE_CARD";
+        const isGroup = message.type === "RENDER_TWEET_GROUP_CARD";
+        if (!isCard && !isGroup) return { ok: true };
+        return {
+          ok: true, dataUrl: TINY_PNG, width: 1080, height: isGroup ? 3200 : 1300,
+          mimeType: message.overrides?.shareFormat === "webp" ? "image/webp" : "image/png",
+          filename: isGroup ? "推文长图.png" : "推文分享图.png", historyId: isGroup ? "g1" : "h1"
+        };
+      }
+    },
+    storage: {
+      sync: { get: async () => ({ preferences: storageSync }), set: async (v) => { storageSync = v.preferences; } },
+      local: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    }
+  };
+</script>
+<script src="../settings.js"></script>
+<script src="../tweet-share-ui.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const lines = [];
+  let failures = 0;
+  const say = (t, cls = "") => { lines.push(cls ? `<span class="${cls}">${t}</span>` : t); log.innerHTML = lines.join("\n"); };
+  function check(label, actual, expected) {
+    const ok = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!ok) failures += 1;
+    say(`${ok ? "PASS" : "FAIL"}  ${label}` + (ok ? "" : `\n        期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`), ok ? "pass" : "fail");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const renders = () => sent.filter((m) => m.type === "RENDER_TWEET_SHARE_CARD");
+  const lastOverrides = () => renders()[renders().length - 1]?.overrides || {};
+  const lastCard = () => renders()[renders().length - 1]?.card || {};
+  const q = (sel) => document.querySelector(sel);
+  const segByText = (text) => [...document.querySelectorAll(".eagle-share-seg-item")]
+    .find((b) => b.textContent === text);
+  const chipByText = (text) => [...document.querySelectorAll(".eagle-share-chip")]
+    .find((b) => b.textContent === text);
+
+  const card = {
+    statusId: "1", authorName: "测试作者", handle: "@tester",
+    text: "编辑外观测试", website: "https://x.com/tester/status/1", datetime: new Date().toISOString()
+  };
+
+  async function run() {
+    await EagleSettings.ready;
+    await EagleSettings.update({
+      shareTheme: "light", shareBackground: "gradient", shareAspect: "auto",
+      shareFormat: "png", shareExportScale: 1, showShareQrCode: false
+    });
+
+    const opened = EagleTweetShareUI.open(card);
+    await sleep(300);
+
+    check("首次渲染发出一次请求", renders().length, 1);
+    check("编辑区已出现", Boolean(q(".eagle-share-editor")) && q(".eagle-share-editor").hidden === false, true);
+    check("编辑区默认折叠", q(".eagle-share-editor").dataset.open, "false");
+
+    // 量几何前的两道预处理：
+    // ① 禁用过渡——浏览器面板不合成帧，CSS 过渡会停在起始值，展开后量到的还是 0。
+    // ② **把面板宽度钉死在 620px**。生产环境是 min(620px, 100vw - 32px)，而 headless
+    //    窗口只有 500 出头，面板会被压到 494px，控件多换两行——那是窗口太窄，不是
+    //    布局退化。不钉死的话这里量到的行数取决于 headless 的默认窗口尺寸。
+    const measureStyle = document.createElement("style");
+    measureStyle.textContent = ".eagle-share-editor-body { transition: none !important; }"
+      + ".eagle-share-panel { width: 620px !important; }";
+    document.head.append(measureStyle);
+
+    const collapsedHeight = q(".eagle-share-editor-body").getBoundingClientRect().height;
+    check("折叠时高度确实为 0", collapsedHeight < 2, true);
+
+    q(".eagle-share-editor-toggle").click();
+    check("点击后展开", q(".eagle-share-editor").dataset.open, "true");
+    check("展开后高度撑开", q(".eagle-share-editor-body").getBoundingClientRect().height > 60, true);
+
+    // 信息密度：每组控件不该各占一行。用各字段的 top 去重统计实际行数。
+    // 1.41.0 加了「字号」这一组后由 3 行变 4 行、130px 变 154px——这是预期内的增长，
+    // 上限相应放宽到 175px；再多出一行就说明布局退化了。
+    // 必须先滤掉 display:none 的字段（收起的底色行），否则它的 top 恒为 0，
+    // 会被当成额外一行。
+    const rowTops = new Set([...document.querySelectorAll(".eagle-share-field")]
+      .filter((el) => el.getClientRects().length > 0)
+      .map((el) => Math.round(el.getBoundingClientRect().top)));
+    const editorHeight = q(".eagle-share-editor-body").getBoundingClientRect().height;
+    say(`编辑区：${rowTops.size} 行，${Math.round(editorHeight)}px 高`);
+    check("控件并排排布（7 组挤进 4 行）", rowTops.size, 4);
+    check("编辑区整体不超过 175px 高", editorHeight <= 175, true);
+    check("展开按钮 aria-expanded 同步", q(".eagle-share-editor-toggle").getAttribute("aria-expanded"), "true");
+
+    // --- 分段控件：改主题 ---
+    check("当前主题为浅色（已选中）", segByText("浅色").classList.contains("is-active"), true);
+    segByText("深色").click();
+    check("点击后立即换选中态（不等渲染）", segByText("深色").classList.contains("is-active"), true);
+    await sleep(300);
+    check("重排请求带上了 overrides.shareTheme", lastOverrides().shareTheme, "dark");
+    check("重排后共两次渲染", renders().length, 2);
+    // 重渲染必须回带上一次的 historyId，否则后台会当新的一条记，
+    // 在「编辑外观」里点几下就刷出一堆重复的剪藏记录（1.30.0 的回归）。
+    check("首次渲染不带 historyId", renders()[0].historyId, "");
+    check("重排带回上一次的 historyId", renders()[1].historyId, "h1");
+
+    // --- 防抖：连点只渲染最后一次 ---
+    const before = renders().length;
+    segByText("1:1").click();
+    segByText("4:5").click();
+    segByText("自动").click();
+    await sleep(300);
+    check("连点三次只重排一次", renders().length - before, 1);
+    check("生效的是最后一次选择", lastOverrides().shareAspect, "auto");
+
+    // --- 底色行只在纯色背景下出现 ---
+    const colorRow = q(".eagle-share-field-color");
+    check("渐变背景下底色行被收起", getComputedStyle(colorRow).display, "none");
+    segByText("纯色").click();
+    await sleep(300);
+    check("切到纯色后底色行出现", getComputedStyle(colorRow).display !== "none", true);
+    check("overrides 带上纯色背景", lastOverrides().shareBackground, "solid");
+    segByText("渐变").click();
+    await sleep(300);
+
+    // --- 开关芯片 ---
+    check("二维码芯片默认关闭态", chipByText("二维码").classList.contains("is-active"), false);
+    chipByText("二维码").click();
+    await sleep(300);
+    check("点击后 overrides 打开二维码", lastOverrides().showShareQrCode, true);
+    check("水印默认开启", chipByText("水印").classList.contains("is-active"), true);
+    chipByText("水印").click();
+    await sleep(300);
+    check("关掉水印会写进 overrides", lastOverrides().showShareWatermark, false);
+
+    // --- 输出格式跟着换标签 ---
+    segByText("WebP").click();
+    await sleep(300);
+    check("下载按钮标签跟随格式", [...document.querySelectorAll(".eagle-share-action")]
+      .some((b) => b.textContent === "下载 WEBP"), true);
+
+    // --- 选择会写回设置，成为下次默认 ---
+    await sleep(600);
+    const saved = EagleSettings.get();
+    check("主题已写回设置", saved.shareTheme, "dark");
+    check("二维码开关已写回设置", saved.showShareQrCode, true);
+    check("水印开关已写回设置", saved.showShareWatermark, false);
+
+    // --- 关闭后不再有渲染请求 ---
+    const atClose = renders().length;
+    EagleTweetShareUI.close();
+    await sleep(400);
+    check("关闭后不再发起渲染", renders().length, atClose);
+
+    await opened.catch(() => {});
+
+    // ---- 正文语言切换：只在这条推文确实有译文时出现 ----
+    check("没有译文时不出现正文切换", [...document.querySelectorAll(".eagle-share-seg-item")]
+      .some((b) => b.textContent === "双语"), false);
+
+    const resolveCalls = [];
+    const opened2 = EagleTweetShareUI.open(
+      { ...card, text: "译文正文", translationLabel: "翻译自 日语" },
+      {
+        hasTranslation: true,
+        resolveText: async (mode) => {
+          resolveCalls.push(mode);
+          return mode === "original" ? "原文正文" : "双语正文";
+        }
+      }
+    );
+    await sleep(400);
+    check("有译文时出现正文语言切换", Boolean(segByText("双语")), true);
+    // 传进来的正文已经是按当前设置取好的，首次渲染不该再去动页面。
+    check("首次渲染不去页面上取正文", resolveCalls.length, 0);
+    check("首次送渲染的就是传入的正文", lastCard().text, "译文正文");
+
+    segByText("原文").click();
+    await sleep(500);
+    check("切到原文会回页面取一次", resolveCalls, ["original"]);
+    check("送去渲染的正文已换成原文", lastCard().text, "原文正文");
+    check("显示原文时不带译文标签", lastCard().translationLabel, "");
+
+    segByText("译文").click();
+    await sleep(500);
+    // 取回来的正文有缓存，来回切不该反复去点页面上的翻译按钮。
+    check("切回译文命中缓存，不再取一次", resolveCalls, ["original"]);
+    check("正文换回译文", lastCard().text, "译文正文");
+    check("译文模式恢复译文标签", lastCard().translationLabel, "翻译自 日语");
+
+    EagleTweetShareUI.close();
+    await opened2.catch(() => {});
+
+    // ---- 长图入口就在分享弹窗里（用户反馈：工具栏弹窗里根本找不到）--------
+    // 这两个按钮原本加在 content.js 的 currentSaveOptions（工具栏扩展弹窗）里，
+    // 而页面上的「分享图」按钮走的是另一条路，压根不经过那个列表——用户因此
+    // 完全看不到。现在挪进弹窗，断言钉住它们确实在这儿。
+    EagleTweetShareUI.close();
+    await sleep(220);
+    sent.length = 0;
+
+    const groupCards = [
+      { ...card, statusId: "1" },
+      { ...card, statusId: "2", text: "第二条" },
+      { ...card, statusId: "3", text: "第三条" }
+    ];
+    let pickCalls = 0;
+    let pickResult = groupCards;
+    const opened3 = EagleTweetShareUI.open(card, {
+      expandGroup: {
+        threadCount: 3,
+        expandThread: async () => groupCards,
+        pickReplies: async () => { pickCalls += 1; return pickResult; }
+      }
+    });
+    await sleep(300);
+    const footerLabels = () => [...document.querySelectorAll(".eagle-share-action")]
+      .map((b) => b.textContent);
+    say(`弹窗底部按钮：${footerLabels().join(" / ")}`);
+    check("分享弹窗里有拼长图入口", footerLabels().includes("把 3 条拼成长图"), true);
+    check("分享弹窗里有挑回复入口", footerLabels().includes("挑几条回复一起拼"), true);
+
+    // 点「加入回复…」→ 调用方去页面上勾选 → 回来原地换成长图。
+    const beforeGroup = sent.filter((m) => m.type === "RENDER_TWEET_GROUP_CARD").length;
+    [...document.querySelectorAll(".eagle-share-action")]
+      .find((b) => b.textContent === "挑几条回复一起拼").click();
+    await sleep(360);
+    check("点击后确实回调了页面的勾选流程", pickCalls, 1);
+    const groupRenders = sent.filter((m) => m.type === "RENDER_TWEET_GROUP_CARD");
+    check("拿到卡片后改发长图消息", groupRenders.length - beforeGroup, 1);
+    check("长图消息带上了全部三条", groupRenders[groupRenders.length - 1].cards.length, 3);
+    check("长图消息标出了 kind", groupRenders[groupRenders.length - 1].group, "replies");
+    // 单卡与长图在剪藏历史里是两条独立记录，沿用 historyId 会覆盖掉单卡那条。
+    check("换成长图时不沿用单卡的 historyId",
+      groupRenders[groupRenders.length - 1].historyId, "");
+    check("换成长图后标题跟着变", q(".eagle-share-panel header span").textContent, "回复合集 · 3 条");
+    check("换成长图后两个入口都收起", footerLabels().some((t) => t === "挑几条回复一起拼"), false);
+    EagleTweetShareUI.close();
+    await opened3.catch(() => {});
+    await sleep(220);
+
+    // 用户在勾选模式里点了取消（回空数组）：维持单卡，不该变成长图。
+    sent.length = 0;
+    pickResult = [];
+    const opened4 = EagleTweetShareUI.open(card, {
+      expandGroup: { threadCount: 1, pickReplies: async () => { pickCalls += 1; return pickResult; } }
+    });
+    await sleep(300);
+    check("只有一条时不显示线程入口",
+      footerLabels().some((t) => t.includes("拼成长图")), false);
+    [...document.querySelectorAll(".eagle-share-action")]
+      .find((b) => b.textContent === "挑几条回复一起拼").click();
+    await sleep(360);
+    check("取消勾选后不发长图消息",
+      sent.filter((m) => m.type === "RENDER_TWEET_GROUP_CARD").length, 0);
+    check("取消勾选后弹窗还在（没有卡在隐藏状态）",
+      q(".eagle-share-overlay")?.classList.contains("is-open"), true);
+    check("取消勾选后入口按钮恢复可点",
+      [...document.querySelectorAll(".eagle-share-action")]
+        .find((b) => b.textContent === "挑几条回复一起拼").disabled, false);
+    EagleTweetShareUI.close();
+    await opened4.catch(() => {});
+    await sleep(220);
+
+    // 复原，避免污染同一 profile 下的其它测试页。
+    await EagleSettings.update({
+      shareTheme: "light", shareBackground: "gradient", shareFormat: "png",
+      showShareQrCode: false, showShareWatermark: true
+    });
+
+    say("");
+    say(failures ? `=== ${failures} 项失败 ===` : "=== 全部通过: true ===", failures ? "fail" : "pass");
+    window.__done = true; window.__failures = failures;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error), "fail");
+    window.__done = true; window.__failures = 1;
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>统一选图面板 · 手工测试</title>
+  <link rel="stylesheet" href="../picker.css">
+  <style>
+    /* 模拟 popup 的尺寸约束，验证面板在 380px 宽的文档里是否可用 */
+    body { margin: 0; font: 14px/1.5 "Microsoft YaHei", sans-serif; background: #eef1f6; }
+    .frame { width: 380px; height: 600px; margin: 20px; border: 1px solid #ccd; background: #fff; position: relative; overflow: hidden; }
+    button.t { margin: 12px; padding: 8px 12px; border: 1px solid #ccd; border-radius: 8px; background: #fff; cursor: pointer; }
+    pre { margin: 12px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h2 style="margin:20px">选图面板测试（左：popup 尺寸 380×600，右：整页视口）</h2>
+  <button class="t" id="openFull">在整页视口打开</button>
+  <button class="t" id="openSmall">在 380×600 容器内打开</button>
+  <pre id="log">结果：</pre>
+  <div class="frame" id="frame"></div>
+
+  <script>
+    // shared.js 需要的最小桩
+    globalThis.chrome = { runtime: { sendMessage: async () => ({ ok: true }), onMessage: { addListener() {} } } };
+    globalThis.EagleSettings = { ready: Promise.resolve({}), get: () => ({ motionMode: "full" }), subscribe() {} };
+    globalThis.EagleMediaQueueUI = { showFeedback: (t) => log("反馈：" + t) };
+    function log(text) { document.querySelector("#log").textContent += "\n" + text; }
+  </script>
+  <script src="../shared.js"></script>
+  <script>
+    const COLORS = ["#6757f5", "#f57c57", "#31b57a", "#d8489b", "#2f8fd8", "#c8a12d"];
+    const urls = COLORS.map((c, i) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="${300 + i * 60}">`
+        + `<rect width="400" height="${300 + i * 60}" fill="${c}"/>`
+        + `<text x="200" y="160" font-size="72" fill="#fff" text-anchor="middle">${i + 1}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    });
+
+    document.querySelector("#openFull").addEventListener("click", () => {
+      globalThis.EagleShared.openImagePicker({
+        imageUrls: urls,
+        title: "选择要拼接的图片",
+        subtitle: "拼接顺序与原帖一致",
+        altPrefix: "图片",
+        onSave: (selected) => log(`已选 ${selected.length} 张：${selected.map((u) => urls.indexOf(u) + 1).join(", ")}`)
+      });
+    });
+
+    document.querySelector("#openSmall").addEventListener("click", () => {
+      globalThis.EagleShared.openImagePicker({
+        imageUrls: urls.slice(0, 4),
+        onSave: (selected) => log(`小容器已选 ${selected.length} 张`)
+      });
+      // 把 overlay 移进 380×600 的容器，模拟 popup 文档
+      const overlay = document.querySelector(".eagle-image-picker");
+      if (overlay) {
+        document.querySelector("#frame").append(overlay);
+        overlay.style.position = "absolute";
+      }
+    });
+  </script>
+</body>
+</html>

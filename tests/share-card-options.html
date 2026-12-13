@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>EagleDrop 分享图内容开关与画幅测试（plan 016 验证用）</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef1f6; font-family: system-ui, sans-serif; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  figure { margin: 0; background: #fff; padding: 12px; border-radius: 12px; }
+  figcaption { font-size: 13px; color: #444; margin-bottom: 8px; white-space: pre-line; }
+  img { max-width: 320px; display: block; border: 1px solid #ddd; }
+  #log { white-space: pre-wrap; font: 12px/1.6 monospace; background: #14161b; color: #d7dbe0; padding: 12px; border-radius: 8px; margin-top: 16px; max-width: 900px; }
+</style>
+</head>
+<body>
+<h1>分享图内容开关与画幅测试（plan 016）</h1>
+<p>挂接真实 <code>chrome.runtime.onMessage</code> 监听器调用 <code>renderTweetShareCard</code>，
+场景间用 <code>EagleSettings.update()</code> 切换 showShareMetrics / showShareTranslationLabel / shareAspect。
+验证：关统计高度精确减 90 且统计条像素消失、关翻译高度精确减 48、1:1 短推文 1080×1080 垂直居中、
+长推文回退自然高度且 aspectFallback=true、4:5 短推文 1080×1350、cardY 改动后几何正确。</p>
+<div class="row" id="cards"></div>
+<div id="log">运行中…</div>
+<script>
+  // 与 tests/share-card-output.html 一致的 chrome mock（014/015 已验证可用）。
+  const listeners = [];
+  globalThis.chrome = {
+    runtime: {
+      id: "mock-ext-id",
+      getURL: (p) => "/" + p,
+      onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
+      sendMessage: async () => ({})
+    },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: { get: async () => ({}), set: async () => {} },
+      sync: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener: () => {} }
+    },
+    webRequest: { onBeforeRequest: { addListener: () => {} } },
+    tabs: {
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: () => {}, removeListener: () => {} },
+      query: async () => [],
+      sendMessage: async () => ({}),
+      create: async () => ({ id: 1 }),
+      remove: async () => {},
+      get: async () => ({ status: "complete" })
+    },
+    declarativeNetRequest: { updateSessionRules: async () => {} },
+    scripting: { executeScript: async () => [{ result: null }], insertCSS: async () => {} },
+    downloads: { download: async () => 1 }
+  };
+  function dispatch(message) {
+    return new Promise((resolve) => {
+      let handled = false;
+      for (const fn of listeners) {
+        const maybeAsync = fn(message, {}, (response) => resolve(response));
+        if (maybeAsync === true) handled = true;
+      }
+      if (!handled) resolve(null);
+    });
+  }
+</script>
+<script type="module" src="../background.js"></script>
+<script type="module">
+  const log = document.querySelector("#log");
+  const cardsEl = document.querySelector("#cards");
+  const lines = [];
+  const say = (t) => { lines.push(t); log.textContent = lines.join("\n"); };
+  const results = [];
+  const check = (name, pass, detail = "") => {
+    results.push(pass);
+    say(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+  };
+
+  function addFigure(caption, dataUrl) {
+    const figure = document.createElement("figure");
+    const figcaption = document.createElement("figcaption");
+    figcaption.textContent = caption;
+    const img = document.createElement("img");
+    img.src = dataUrl;
+    figure.append(figcaption, img);
+    cardsEl.append(figure);
+  }
+
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  async function pixelsOf(dataUrl) {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("图片加载失败")); img.src = dataUrl; });
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    return { x, w: c.width, h: c.height };
+  }
+  function countNear(d, rgb, tol = 2) {
+    const { data } = d.x.getImageData(0, 0, d.w, d.h);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 8) {
+      if (data[i + 3] > 250 && Math.abs(data[i] - rgb[0]) <= tol && Math.abs(data[i + 1] - rgb[1]) <= tol && Math.abs(data[i + 2] - rgb[2]) <= tol) n += 1;
+    }
+    return n;
+  }
+  const nearWhite = (r, g, b) => r > 250 && g > 250 && b > 250;
+  // 在 x 列从上/下扫描第一个近白像素（浅色主题卡片为白底，背景渐变不含全通道 >250）。
+  function scanCardEdge(d, x, fromTop) {
+    const ys = fromTop
+      ? Array.from({ length: d.h }, (_, i) => i)
+      : Array.from({ length: d.h }, (_, i) => d.h - 1 - i);
+    for (const y of ys) {
+      const p = d.x.getImageData(x, y, 1, 1).data;
+      if (p[3] > 250 && nearWhite(p[0], p[1], p[2])) return y;
+    }
+    return -1;
+  }
+  function scanCardLeftEdge(d, y) {
+    for (let x = 0; x < d.w; x += 1) {
+      const p = d.x.getImageData(x, y, 1, 1).data;
+      if (p[3] > 250 && nearWhite(p[0], p[1], p[2])) return x;
+    }
+    return -1;
+  }
+
+  // 短卡片：无引用，surfaceSubtle 只出现在统计条 → 关统计后该色应消失。
+  // 注意两点：① 正文要够长，使自然高度在关掉任一项后仍高于 620 的下限，
+  // 否则差值会被下限截断；② 全程用纯色背景 #f2f3f7——浅色渐变的中段混合色
+  // 会落进 #f4f6f9 的容差盒产生假阳性（渐变行为已由 015 测试页覆盖）。
+  const shortCard = {
+    authorName: "画幅测试",
+    handle: "@aspect_test",
+    verified: false,
+    translationLabel: "由 AI 翻译自 日语",
+    text: "短推文：两个开关与三种画幅的基准卡片。正文需要足够的长度，确保关闭统计或翻译行之后自然高度仍然高于画布下限，差值断言才不会被截断。",
+    website: "https://x.com/aspect_test/status/1001",
+    datetime: new Date("2026-08-03T10:00:00+08:00").toISOString(),
+    metrics: { replies: "8", reposts: "16", likes: "233", bookmarks: "42", views: "1,024" }
+  };
+  // 长卡片：长正文 + 长引用，自然高度远超 1080，用于验证画幅回退。
+  const longText = "画幅回退验证用长正文。".repeat(26); // 260 字
+  const quotedText = "被引用的长推文内容，用来把卡片撑过 1:1 画幅的目标高度。".repeat(4); // 约 112 字
+  const longCard = {
+    authorName: "长文作者",
+    handle: "@long_writer",
+    verified: false,
+    translationLabel: "由 AI 翻译自 英语",
+    text: longText,
+    website: "https://x.com/long_writer/status/2002",
+    datetime: new Date("2026-08-02T09:00:00+08:00").toISOString(),
+    metrics: { replies: "128", reposts: "1,306", likes: "9,877", bookmarks: "654", views: "88万" },
+    quotedTweet: {
+      authorName: "被引用者",
+      handle: "@quoted_long",
+      verified: false,
+      text: quotedText,
+      datetime: new Date("2026-07-30T08:00:00+08:00").toISOString(),
+      website: "https://x.com/quoted_long/status/3003"
+    }
+  };
+
+  async function render(card) {
+    const r = await dispatch({ type: "RENDER_TWEET_SHARE_CARD", card });
+    if (!r?.ok) throw new Error("渲染失败: " + (r?.error || "无响应"));
+    return r;
+  }
+
+  async function run() {
+    await EagleSettings.ready;
+
+    // 场景 A：基准（全开关开、画幅自动）
+    await EagleSettings.update({
+      shareTheme: "light", shareBackground: "solid", shareBackgroundColor: "#f2f3f7",
+      shareFormat: "png", shareExportScale: 1,
+      showShareMetrics: true, showShareTranslationLabel: true, shareAspect: "auto"
+    });
+    let r = await render(shortCard);
+    addFigure("A 基准（统计+翻译+自动）", r.dataUrl);
+    const h0 = r.height;
+    say("A 基准: " + JSON.stringify({ w: r.width, h: h0, fallback: r.aspectFallback }));
+    check("A1 基准输出 1080 宽且无回退标志", r.width === 1080 && r.aspectFallback === false);
+    let d = await pixelsOf(r.dataUrl);
+    // 互动数据已并入页脚左列，不再是分隔线上方那条独立的圆角色块。
+    // 这里改为确认那条色块**确实不在了**——1.32.0 之前它有上千个 surfaceSubtle 像素。
+    const subtleA = countNear(d, hex("#f4f6f9"), 2);
+    check("A2 统计条不再是独立色块（已并入页脚）", subtleA < 200, "计数 " + subtleA);
+    const topA = scanCardEdge(d, 540, true);
+    check("A3 卡片顶边在 y=48（cardY 改动无回归）", Math.abs(topA - 48) <= 2, "实测 " + topA);
+
+    // 场景 B：关闭统计栏 → 高度精确减 40。
+    // 1.32.0 之前是 90（metricsTopGap 30 + 独立的 metricsHeight 60）；
+    // 现在互动数据是页脚左列的第三行，开关只让左列从 100px 缩到 60px。
+    await EagleSettings.update({ showShareMetrics: false });
+    r = await render(shortCard);
+    addFigure("B 关闭统计栏", r.dataUrl);
+    say("B 关统计: " + JSON.stringify({ h: r.height, delta: h0 - r.height }));
+    check("B1 高度精确减 40（页脚左列三行变两行）", h0 - r.height === 40, `差值 ${h0 - r.height}`);
+    d = await pixelsOf(r.dataUrl);
+    const subtleB = countNear(d, hex("#f4f6f9"), 2);
+    check("B2 关掉后仍无独立色块（surfaceSubtle 计数 < 50）", subtleB < 50, "计数 " + subtleB);
+
+    // 场景 C：关闭翻译来源行 → 高度精确减 46（translationHeight 30 + gapTight 16）。
+    // 1.34.0 把块间距归到 8 的倍数，bottomGap 从 18 改成 16。
+    await EagleSettings.update({ showShareMetrics: true, showShareTranslationLabel: false });
+    r = await render(shortCard);
+    addFigure("C 关闭翻译来源行", r.dataUrl);
+    say("C 关翻译行: " + JSON.stringify({ h: r.height, delta: h0 - r.height }));
+    check("C1 高度精确减 46", h0 - r.height === 46, `差值 ${h0 - r.height}`);
+
+    // 场景 D：1:1 + 短卡片 → 1080×1080，卡片垂直居中，几何正确
+    await EagleSettings.update({ showShareTranslationLabel: true, shareAspect: "1:1" });
+    r = await render(shortCard);
+    addFigure("D 1:1 短卡片（应垂直居中）", r.dataUrl);
+    say("D 1:1 短: " + JSON.stringify({ w: r.width, h: r.height, fallback: r.aspectFallback }));
+    check("D1 输出恰好 1080×1080 且无回退", r.width === 1080 && r.height === 1080 && r.aspectFallback === false);
+    d = await pixelsOf(r.dataUrl);
+    const cardTop = scanCardEdge(d, 540, true);
+    const cardBottom = scanCardEdge(d, 540, false);
+    const symmetry = Math.abs(cardTop - (1080 - 1 - cardBottom));
+    check("D2 上下留白对称（垂直居中）", symmetry <= 6, `上 ${cardTop} 下 ${1080 - 1 - cardBottom} 差 ${symmetry}`);
+    const leftEdge = scanCardLeftEdge(d, 540);
+    check("D3 卡片左边仍在 x=48（横向几何未动）", Math.abs(leftEdge - 48) <= 2, "实测 " + leftEdge);
+    const aboveCard = d.x.getImageData(540, cardTop - 20, 1, 1).data;
+    check("D4 卡片上方为背景色（非卡片像素）", !nearWhite(aboveCard[0], aboveCard[1], aboveCard[2]), Array.from(aboveCard.slice(0, 3)).join(","));
+
+    // 场景 E：1:1 + 长卡片 → 装不下，回退自然高度且带标志
+    r = await render(longCard);
+    addFigure("E 1:1 长卡片（应回退实际高度）", r.dataUrl);
+    say("E 1:1 长: " + JSON.stringify({ w: r.width, h: r.height, fallback: r.aspectFallback }));
+    check("E1 高度大于 1080（未裁切正文）", r.height > 1080, "实际 " + r.height);
+    check("E2 aspectFallback = true（预览面板据此提示降级）", r.aspectFallback === true);
+
+    // 场景 F：4:5 + 短卡片 → 1080×1350
+    await EagleSettings.update({ shareAspect: "4:5" });
+    r = await render(shortCard);
+    addFigure("F 4:5 短卡片", r.dataUrl);
+    say("F 4:5 短: " + JSON.stringify({ w: r.width, h: r.height, fallback: r.aspectFallback }));
+    check("F1 输出恰好 1080×1350 且无回退", r.width === 1080 && r.height === 1350 && r.aspectFallback === false);
+
+    say("\n=== 结论 ===");
+    const allPass = results.every(Boolean);
+    say(`通过 ${results.filter(Boolean).length}/${results.length} 项`);
+    say("全部通过: " + allPass);
+    window.__done = true;
+  }
+
+  run().catch((error) => {
+    say("运行出错: " + (error?.stack || error));
+    say("全部通过: false");
+    window.__done = true;
+  });
+</script>
+</body>
+</html>

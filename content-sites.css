@@ -1,0 +1,529 @@
+/* content-sites.css — 其余站点的内联按钮（微博 / 小红书 / Bilibili / Hpoi）、保存爆裂动效、
+   各站点的弹出菜单配色覆盖，以及弹出菜单的 @keyframes。
+
+   由 plan 009 从 content.css 拆出。**只做搬运，未改动任何一条规则。**
+   加载顺序即层叠顺序，见 manifest.json 的 content_scripts[].css。 */
+.weibo-eagle-button,
+.xiaohongshu-eagle-button,
+.bilibili-eagle-button,
+.hpoi-eagle-button {
+  position: relative;
+  overflow: visible;
+}
+
+.eagle-save-burst {
+  position: absolute;
+  z-index: 8;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.eagle-save-burst::before {
+  position: absolute;
+  width: var(--burst-ring-width, 30px);
+  height: var(--burst-ring-height, 30px);
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, var(--eagle-accent) 72%, transparent);
+  border-radius: var(--burst-ring-radius, 999px);
+  content: "";
+  transform: translate(-50%, -50%) scale(.9);
+  animation: eagle-save-ring 440ms var(--eagle-ease-out) both;
+}
+
+.eagle-save-burst i {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--eagle-radius-pill);
+  background: var(--burst-color);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.35);
+  transform: translate(-50%, -50%) scale(.25);
+  animation: eagle-save-particle 460ms var(--eagle-ease-out) var(--burst-delay) both;
+}
+
+.is-save-popping > svg,
+.is-save-popping > [class$="-eagle-icon"],
+.is-save-popping .primary-arrow {
+  transform-origin: center;
+  animation: eagle-save-pop 520ms var(--eagle-ease-out) both;
+}
+
+@keyframes eagle-save-ring {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.9); }
+  20% { opacity: 1; }
+  72%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.1); }
+}
+
+@keyframes eagle-save-particle {
+  0%, 16% { opacity: 0; transform: translate(-50%, -50%) scale(.2); }
+  28% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--burst-x)), calc(-50% + var(--burst-y))) scale(.1);
+  }
+}
+
+@keyframes eagle-save-pop {
+  0% { transform: scale(1); }
+  18% { transform: scale(.9, 1.08); }
+  44% { transform: scale(1.07, .95); }
+  68% { transform: scale(.985, 1.012); }
+  100% { transform: scale(1); }
+}
+
+.tweet-eagle-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--eagle-accent) 10%, transparent);
+  color: var(--eagle-accent-strong);
+}
+
+.tweet-eagle-button:focus-visible {
+  outline: 2px solid var(--eagle-accent);
+  outline-offset: 1px;
+}
+
+.tweet-eagle-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.tweet-eagle-button[data-state="success"] {
+  background: rgba(0, 186, 124, 0.1);
+  color: rgb(0, 145, 96);
+}
+
+.tweet-eagle-button[data-state="error"] {
+  background: rgba(244, 33, 46, 0.1);
+  color: rgb(220, 25, 40);
+}
+
+.tweet-eagle-button[data-queue-state="queued"],
+.tweet-eagle-button[data-queue-state="running"],
+.weibo-eagle-button[data-queue-state="queued"],
+.weibo-eagle-button[data-queue-state="running"],
+.xiaohongshu-eagle-button[data-queue-state="queued"],
+.xiaohongshu-eagle-button[data-queue-state="running"],
+.bilibili-eagle-button[data-queue-state="queued"],
+.bilibili-eagle-button[data-queue-state="running"],
+.hpoi-eagle-button[data-queue-state="queued"],
+.hpoi-eagle-button[data-queue-state="running"] {
+  background: color-mix(in srgb, var(--eagle-accent) 10%, transparent);
+  color: var(--eagle-accent-strong);
+}
+
+.tweet-eagle-button[data-queue-state="running"] .tweet-eagle-icon,
+.weibo-eagle-button[data-queue-state="running"] .weibo-eagle-icon,
+.xiaohongshu-eagle-button[data-queue-state="running"] .xiaohongshu-eagle-icon,
+.bilibili-eagle-button[data-queue-state="running"] .bilibili-eagle-icon,
+.hpoi-eagle-button[data-queue-state="running"] .hpoi-eagle-icon {
+  animation: none;
+}
+
+.tweet-eagle-button[data-queue-state="success"],
+.weibo-eagle-button[data-queue-state="success"],
+.xiaohongshu-eagle-button[data-queue-state="success"],
+.bilibili-eagle-button[data-queue-state="success"],
+.hpoi-eagle-button[data-queue-state="success"] {
+  background: rgba(0, 186, 124, 0.1);
+  color: rgb(0, 145, 96);
+}
+
+.tweet-eagle-button[data-queue-state="error"],
+.weibo-eagle-button[data-queue-state="error"],
+.xiaohongshu-eagle-button[data-queue-state="error"],
+.bilibili-eagle-button[data-queue-state="error"],
+.hpoi-eagle-button[data-queue-state="error"] {
+  background: rgba(244, 33, 46, 0.1);
+  color: rgb(220, 25, 40);
+}
+
+.tweet-eagle-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.tweet-eagle-label,
+.weibo-eagle-label,
+.weibo-share-card-label,
+.xiaohongshu-eagle-label,
+.bilibili-eagle-label,
+.hpoi-eagle-label {
+  display: inline-block;
+  max-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: max-width 160ms ease, margin-left 160ms ease, opacity 120ms ease, transform 160ms ease;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.tweet-eagle-button:hover .tweet-eagle-label,
+.tweet-eagle-button:focus-visible .tweet-eagle-label,
+.tweet-eagle-button[aria-expanded="true"] .tweet-eagle-label,
+.tweet-eagle-button[data-state]:not([data-state="idle"]) .tweet-eagle-label,
+.tweet-eagle-button[data-queue-state] .tweet-eagle-label,
+.weibo-eagle-button:hover .weibo-eagle-label,
+.weibo-eagle-button:focus-visible .weibo-eagle-label,
+.weibo-eagle-button[aria-expanded="true"] .weibo-eagle-label,
+.weibo-eagle-button[data-queue-state] .weibo-eagle-label,
+.weibo-share-card-button:hover .weibo-share-card-label,
+.weibo-share-card-button:focus-visible .weibo-share-card-label,
+.weibo-share-card-button[aria-busy="true"] .weibo-share-card-label,
+.xiaohongshu-eagle-button:hover .xiaohongshu-eagle-label,
+.xiaohongshu-eagle-button:focus-visible .xiaohongshu-eagle-label,
+.xiaohongshu-eagle-button[aria-expanded="true"] .xiaohongshu-eagle-label,
+.xiaohongshu-eagle-button[data-queue-state] .xiaohongshu-eagle-label,
+.bilibili-eagle-button:hover .bilibili-eagle-label,
+.bilibili-eagle-button:focus-visible .bilibili-eagle-label,
+.bilibili-eagle-button[aria-expanded="true"] .bilibili-eagle-label,
+.bilibili-eagle-button[data-queue-state] .bilibili-eagle-label,
+.hpoi-eagle-button:hover .hpoi-eagle-label,
+.hpoi-eagle-button:focus-visible .hpoi-eagle-label,
+.hpoi-eagle-button[aria-expanded="true"] .hpoi-eagle-label,
+.hpoi-eagle-button[data-queue-state] .hpoi-eagle-label {
+  max-width: 96px;
+  margin-left: 5px;
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.weibo-eagle-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 4px;
+}
+
+.weibo-eagle-button {
+  display: inline-flex;
+  min-width: 34px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--eagle-radius-pill);
+  background: rgba(255, 130, 0, 0.08);
+  color: rgb(194, 84, 0);
+  cursor: pointer;
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.weibo-eagle-button:hover:not(:disabled) {
+  background: rgba(255, 130, 0, 0.16);
+}
+
+.weibo-eagle-button:focus-visible {
+  outline: 2px solid rgb(255, 130, 0);
+  outline-offset: 1px;
+}
+
+.weibo-eagle-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+/* 分享图是**独立按钮**，与保存按钮并排——X 那边就是这个结构，
+   把同一个功能藏进保存菜单里是设计事故（用户反馈）。
+   规格与 .weibo-eagle-button 完全一致，只是底色更淡一档，
+   让"保存媒体"仍是视觉上的主操作。 */
+.weibo-share-card-button {
+  display: inline-flex;
+  min-width: 34px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin-left: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--eagle-radius-pill);
+  background: rgba(255, 130, 0, 0.05);
+  color: rgb(194, 84, 0);
+  cursor: pointer;
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.weibo-share-card-button:hover:not(:disabled) {
+  background: rgba(255, 130, 0, 0.16);
+}
+
+.weibo-share-card-button:focus-visible {
+  outline: 2px solid rgb(255, 130, 0);
+  outline-offset: 1px;
+}
+
+.weibo-share-card-button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.weibo-share-card-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.weibo-eagle-button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+/* Reddit（新版 shreddit）的分享图按钮。Reddit 自己的操作栏是中性灰的圆角胶囊，
+   这里沿用同一形状，配色走 Reddit 的橙红。挂载点见 reddit.js 的 ensureButton：
+   优先塞进底部操作栏，找不到就挂到 shreddit-post 末尾。 */
+.reddit-eagle-slot {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.reddit-share-card-button {
+  display: inline-flex;
+  min-width: 34px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--eagle-radius-pill);
+  background: rgba(255, 69, 0, 0.08);
+  color: rgb(196, 52, 0);
+  cursor: pointer;
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  white-space: nowrap;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.reddit-share-card-button:hover:not(:disabled) {
+  background: rgba(255, 69, 0, 0.16);
+}
+
+.reddit-share-card-button:focus-visible {
+  outline: 2px solid rgb(255, 69, 0);
+  outline-offset: 1px;
+}
+
+.reddit-share-card-button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.reddit-share-card-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.reddit-share-card-label {
+  margin-left: 5px;
+}
+
+.hpoi-eagle-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 12px;
+  vertical-align: middle;
+}
+
+.hpoi-eagle-button {
+  display: inline-flex;
+  min-width: 34px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--eagle-radius-pill);
+  background: color-mix(in srgb, var(--eagle-accent) 12%, transparent);
+  color: rgb(101, 70, 220);
+  cursor: pointer;
+  font: 600 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+}
+
+.hpoi-eagle-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--eagle-accent) 20%, transparent);
+}
+
+.hpoi-eagle-button:focus-visible {
+  outline: 2px solid var(--eagle-accent);
+  outline-offset: 2px;
+}
+
+.hpoi-eagle-button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.hpoi-eagle-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.xiaohongshu-eagle-slot {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 8px;
+}
+
+.xiaohongshu-eagle-button,
+.bilibili-eagle-button {
+  display: inline-flex;
+  min-width: 34px;
+  height: 32px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--eagle-radius-pill);
+  background: rgba(255, 36, 66, 0.09);
+  color: #ff2442;
+  cursor: pointer;
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease, transform 210ms var(--eagle-ease-out);
+}
+
+.xiaohongshu-eagle-button:hover:not(:disabled),
+.bilibili-eagle-button:hover:not(:disabled) {
+  background: rgba(255, 36, 66, 0.16);
+}
+
+.xiaohongshu-eagle-button:focus-visible,
+.bilibili-eagle-button:focus-visible {
+  outline: 2px solid #ff2442;
+  outline-offset: 2px;
+}
+
+.xiaohongshu-eagle-button:disabled,
+.bilibili-eagle-button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.xiaohongshu-eagle-icon,
+.bilibili-eagle-icon {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+}
+
+.bilibili-eagle-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
+.bilibili-eagle-portal {
+  position: fixed;
+  z-index: 1001;
+  margin: 0;
+  pointer-events: auto;
+  transform: translateZ(0);
+}
+
+.bilibili-eagle-portal[hidden] {
+  display: none;
+}
+
+.bilibili-eagle-button {
+  height: 30px;
+  background: rgba(251, 114, 153, 0.11);
+  color: #fb7299;
+}
+
+.bilibili-eagle-button:hover:not(:disabled) {
+  background: rgba(251, 114, 153, 0.2);
+}
+
+.bilibili-eagle-button:focus-visible {
+  outline-color: #fb7299;
+}
+
+.xiaohongshu-eagle-menu .eagle-popover-item:hover,
+.xiaohongshu-eagle-menu .eagle-popover-item:focus-visible {
+  background: rgba(255, 36, 66, 0.1);
+  color: #e01836;
+}
+
+.bilibili-eagle-menu .eagle-popover-item:hover,
+.bilibili-eagle-menu .eagle-popover-item:focus-visible {
+  background: rgba(251, 114, 153, 0.12);
+  color: #e75d88;
+}
+
+/* 向上弹出的菜单从下方 +4px 升起，与它相对触发器的位置一致。
+   keyframes 名字不能改——精简动效那几条规则是按名字匹配的。 */
+.eagle-popover-menu[data-eagle-placement="up"] {
+  animation-name: eagle-menu-in-up;
+}
+
+@keyframes eagle-menu-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes eagle-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes eagle-menu-item-in {
+  from { opacity: 0; transform: translateY(6px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+
+:root[data-eagle-motion="reduced"] .eagle-popover-menu,
+:root[data-eagle-motion="reduced"] .eagle-popover-item {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eagle-popover-menu,
+  .eagle-popover-item {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
